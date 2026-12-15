@@ -169,7 +169,7 @@ mycomic-downloader/
 本目录已完成本地 git 初始化与首个提交（分支 `main`），可以直接推送：
 
 ```bash
-git remote add origin https://github.com/<你的用户名>/mycomic-downloader.git
+git remote add origin https://github.com/NONO-ChisaKotegawa/mycomic-downloader.git
 git push -u origin main
 ```
 
