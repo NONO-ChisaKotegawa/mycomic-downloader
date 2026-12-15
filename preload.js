@@ -1,0 +1,30 @@
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+
+async function invoke(channel, ...args) {
+  const res = await ipcRenderer.invoke(channel, ...args);
+  if (res && res.ok === false) throw new Error(res.error || '操作失敗');
+  return res ? res.data : undefined;
+}
+
+contextBridge.exposeInMainWorld('api', {
+  getConfig: () => invoke('config:get'),
+  setConfig: (patch) => invoke('config:set', patch),
+  testBrowser: () => invoke('browser:test'),
+  rank: (opts) => invoke('discover:rank', opts),
+  list: (opts) => invoke('discover:list', opts),
+  resolveTarget: (input) => invoke('resolve:target', input),
+  comicDetail: (id) => invoke('comic:detail', id),
+  chapterInfo: (id) => invoke('chapter:info', id),
+  chooseDir: (opts) => invoke('dialog:chooseDir', opts),
+  bookStatus: (opts) => invoke('book:status', opts),
+  downloadStart: (payload) => invoke('download:start', payload),
+  downloadCancel: () => invoke('download:cancel'),
+  exportStart: (payload) => invoke('export:start', payload),
+  reveal: (p) => invoke('shell:reveal', p),
+  fetchImage: (url) => invoke('image:fetch', url),
+  openPath: (p) => invoke('shell:openPath', p),
+  onDownloadEvent: (cb) => { ipcRenderer.on('download:event', (_e, evt) => cb(evt)); },
+  onExportEvent: (cb) => { ipcRenderer.on('export:event', (_e, evt) => cb(evt)); },
+  onAppLog: (cb) => { ipcRenderer.on('app:log', (_e, msg) => cb(msg)); },
+});

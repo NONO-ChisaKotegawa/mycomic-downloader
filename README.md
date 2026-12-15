@@ -1,0 +1,187 @@
+# MyComic 下载器（Windows 桌面版）
+
+用于抓取 [mycomic.com](https://mycomic.com)（MYCOMIC - 我的漫畫）作品信息与章节图片、按自定义顺序和目录模板下载、并导出为 **EPUB / CBZ / PDF** 的 Windows 桌面程序。
+
+设计上参考了 [Kyosee/VeneraX](https://github.com/Kyosee/VeneraX) 的漫画数据模型与「作品 → 章节 → 页面」管理思路。本项目是独立下载器（Electron + Node.js），并非 VeneraX 插件或源码移植。
+
+## 功能概览
+
+- **发现与解析**：排行榜（周/月/总）、关键词搜索（分页 + 封面）、顶部输入框解析作品/章节/排行/列表链接或关键词。
+- **作品详情**：标题、封面、作者、状态、年份、地区、标签、更新日期、评分、简介（超长自动折叠）。
+- **章节管理**：按站点分组展示章节（單話 / 單行本 / 番外篇…）；「暫缺」章节自动禁用；支持全选/全不选/逐章勾选。
+- **自定义目录顺序**：
+  - 章节排序：正序（由旧到新）、倒序（站点顺序，由新到旧）、手动排序（拖拽或 ▲▼ 按钮）；
+  - 章节目录模板与图片名称模板可自由组合层级、顺序和补零，实时路径预览。
+- **稳定下载**：并发 2/3/4/6/8 页可选；断点续传；失败重试；第二轮自动「補頁」；缺页不阻塞整章；取消任务。
+- **导出**：一次可多选导出 **EPUB**（整本合一，带完整目录）、**CBZ**（每章一个，含 ComicInfo.xml）、**PDF**（整本合一）。
+
+## 下载安装
+
+- 从本仓库的 **Releases** 下载 `MyComic-Downloader-1.0.0-Setup.exe`（若尚未发布 Release，可克隆后按下方「从源码运行与构建」执行 `npm run dist` 生成到 `release/`）。
+- 安装包由 electron-builder 生成（NSIS，x64）：支持自选安装目录、创建桌面与开始菜单快捷方式、自带卸载程序；按当前用户安装，默认不要求管理员权限。
+- 安装包未做代码签名，Windows SmartScreen 可能提示「已保护你的电脑」，选择「更多信息 → 仍要运行」即可。
+- 要求：Windows 10/11 x64；本机已安装 **Google Chrome** 或 **Microsoft Edge**；如需代理请准备可用的 HTTP 代理地址。
+
+## 首次使用
+
+1. 打开程序，在左侧进入「设置」。
+2. 填写代理地址（直连可留空），默认下载目录与默认导出目录可选。
+3. 点击 **测试连接**：程序会自动保存当前设置、启动本机 Chrome/Edge 打开 mycomic.com，必要时在页面上点击 Turnstile 复选框完成验证。成功后提示「连接成功：读取排行榜 50 部作品」。
+   - 首次验证可能需要十几秒；验证通过后 `cf_clearance` 等 Cookie 保存在用户数据目录的 `browser-profile/` 中，后续通常无需再次验证。
+   - 若验证未自动通过，会弹出真实浏览器窗口，手动勾选验证框即可。
+4. 回到「排行榜 / 搜索漫画」，或直接在顶部输入框粘贴链接后点击 **解析**。
+
+## 使用说明
+
+### 1. 发现与解析
+
+- **排行榜**：周榜、月榜、总榜（按浏览量），对应站点 `/rank?sort=-week/-month/-views`。
+- **搜索漫画**：关键词搜索（`/comics?q=`），带分页与封面。
+- **顶部解析框**支持：
+  - 作品链接 `https://mycomic.com/comics/{id}` 或纯数字 ID；
+  - 章节链接 `https://mycomic.com/chapters/{id}`（自动定位到所属作品并只勾选该章；若该章站点标注「暫缺」会提示不可下载）；
+  - 排行榜链接 `/rank?...`、列表/搜索链接 `/comics?...`；
+  - 直接输入关键词（按搜索处理）。
+
+### 2. 自定义目录顺序
+
+1. **章节顺序**（决定下载顺序、目录编号、EPUB/PDF 页面顺序与目录顺序）
+   - `正序（由旧到新）`：分组保持站点分组顺序，组内按站点顺序反转。
+   - `倒序（由新到旧，站点顺序）`：与站点列表一致（最新在前）。
+   - `手动排序`：每行可拖拽，也可用 `▲ ▼` 按钮上移/下移；切换到手动模式时以当前显示顺序为初始顺序。
+2. **目录层级与命名模板**
+   - 章节目录模板默认 `{comic}/{chapterIndex:3} - {chapter}`，支持任意层级与顺序，例如 `{chapter}/{comic}`、`{comic}/{chapterIndex:2}. {chapter}`。
+   - 图片名称模板默认 `{pageIndex:3}`（扩展名自动追加；模板里显式写 `{ext}` 时不重复追加）。
+   - 右侧「路径预览」实时显示第 1 个选中章节对应的完整路径。
+
+| 变量 | 含义 |
+|---|---|
+| `{comic}` | 作品名 |
+| `{author}` | 作者 |
+| `{year}` | 年份 |
+| `{chapter}` | 章节名 |
+| `{chapterId}` | 章节 ID |
+| `{chapterIndex}` | 章节在本次下载顺序中的序号（从 1 开始） |
+| `{chapterTotal}` | 本次选中的章节总数 |
+| `{group}` | 章节分组名（單話 / 單行本 / 番外篇等） |
+| `{pageIndex}` / `{page}` | 章节内页码（从 1 开始） |
+| `{ext}` | 图片扩展名（jpg / png / webp…） |
+
+补零写法：`{chapterIndex:3}` → `001`，`{pageIndex:4}` → `0001`。模板中的 Windows 非法字符会替换为 `_`，`..` 等路径穿越片段会被丢弃。
+
+### 3. 下载
+
+- 并发页数可选 2/3/4/6/8（默认 4）；并发越高越容易触发图床瞬时限流。
+- **断点续传**：目标位置已有非空文件会跳过，重复下载只补缺失页面。
+- **两轮重试**：第一轮并发下载中失败的页面，单页最多重试 3 次（403/429 退避 1.8s / 3.6s / 5.4s）；若一轮结束后仍有失败页，自动进入第二轮「補頁」——等待 1.2 秒后按顺序逐页再重试（每页最多再试 2 次，页间隔 300ms），成功后日志显示「補頁重試」并计入完成页数。
+- **缺页不阻塞整章**：第二轮后仍失败的页面记入缺页，继续下载其余页；章节状态显示「完成 27/28 頁（缺 1 頁）」。`manga.json` 保留 `missingPages` 与 `missingDetail`（页码、文件名、URL、错误信息）。
+- **補頁操作**：对已下载过的章节再次点击「下載選中章節」（保持相同勾选与目录模板），已存在页面自动跳过，只重新下载缺失/失败页。
+- 取消：下载中可点「取消」，当前页面完成后停止。
+
+### 4. 导出
+
+导出面板位于详情页右侧，可多选格式后一次导出（导出目录可单独设置）：
+
+| 格式 | 形态 | 说明 |
+|---|---|---|
+| **EPUB**（默认勾选） | 整本合一 `{作品名}.epub` | EPUB 3 固定版式（`rendition:layout=pre-paginated`），一页一个 XHTML；含封面页、`nav.xhtml` 导航目录与 `toc.ncx`；目录按下载顺序写入章节，总页数 ≤ 2500 时每章下再嵌套每一页的页级目录；繁体中文 `zh-Hant`、从右往左翻页 `rtl`；写入标题、作者、简介、标签、来源、稳定 UUID 标识符、`dcterms:modified` 等元数据；`mimetype` 为首个且不压缩条目。 |
+| **CBZ** | 每章一个 `{作品名} - {序号} {章节名}.cbz` | 图片按页序命名 `001.jpg…`，附 `ComicInfo.xml`（Series / Title / Number / Count / Writer / Summary / PageCount / LanguageISO / Manga=YesAndRightToLeft / Source）。 |
+| **PDF** | 整本合一 `{作品名}.pdf` | 页面顺序与下载顺序一致；页面尺寸取图片像素宽高（上限 4000）；JPG/PNG 直接嵌入，其它格式自动转 JPEG；写入标题/作者/主题/关键词等。 |
+
+说明：缺失页在三种格式中都会被跳过，后续页面顺序不变；重复导出会覆盖同名文件。
+
+## 常见问题：为什么有页面显示「HTTP 403 (UserDisable)」？
+
+日志里的 `HTTP 403 (UserDisable)` 来自图片 CDN（`biccam.com`），不是 Cloudflare 验证失败，也不是整章下载失败。按实测可分为两类：
+
+| 类型 | 现象 | 处理 |
+|---|---|---|
+| **瞬时限流 403** | 同一 URL 当时失败，稍后或降低请求速度后可以正常返回图片 | 程序第二轮「補頁」自动重试恢复 |
+| **图床对象级禁用 403** | 同一 URL 无论直连/代理、换 Referer（根路径或章节页）、带浏览器 Cookie、用真实浏览器上下文请求，都固定返回 `403 <Code>UserDisable</Code>` | 客户端无法绕过，属站点图床对特定图片对象的禁用；程序继续下载其余页并记为缺页，不影响整章完成与导出 |
+
+实测案例：某部 22 卷、共 3883 页的作品缺 36 页，事后逐页复测 **16 页**可重新下载成功（瞬时限流），**20 页**持续返回 `UserDisable`（第03/04/05/06/07/08/13/14/15/19/20/22 卷）。
+
+处理建议：对仍有缺页的章节再次点击「下載選中章節」补齐瞬时缺页；补页后仍缺的页面即图床对象级禁用，可直接导出（缺页自动跳过）。把「同时下载」调到 3～4 页可减少瞬时限流概率。
+
+## 从源码运行与构建
+
+环境：Windows x64、Node.js ≥ 20、已安装 Chrome 或 Edge。
+
+```bash
+npm ci                 # 安装依赖（含 Electron、electron-builder、sharp 等）
+npm start              # 开发模式启动；受限终端/虚拟机可加参数：npx electron . --no-sandbox --disable-gpu
+npm test               # 运行 49 项自动化测试
+npm run dist           # 生成 NSIS 安装包到 release/MyComic-Downloader-<版本>-Setup.exe
+npm run dist:dir       # 仅生成未压缩目录 release/win-unpacked/
+npm run icon           # 由 build/icon.svg 重新生成 build/icon.png 与 build/icon.ico
+```
+
+- 国内网络构建时可先设置镜像与代理，例如：`ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`、`ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/`，并配置 `HTTPS_PROXY`。
+- 应用图标与打包配置位于 `build/` 与 `electron-builder.yml`；本机实测生成 `MyComic-Downloader-1.0.0-Setup.exe` 约 128 MB。
+- 用户数据默认位置：`%APPDATA%\MyComic Downloader\`（`config.json` 与 `browser-profile/`）；可用环境变量 `MYCOMIC_USER_DATA` 指向其他目录。卸载默认保留该目录。
+
+## 项目结构
+
+```
+mycomic-downloader/
+├─ main.js                    Electron 主进程：窗口、IPC、任务调度、会话与图片缓存
+├─ preload.js                 contextBridge 安全 API
+├─ renderer/                  界面（原生 HTML/CSS/JS）
+│  ├─ index.html  styles.css  app.js
+├─ src/
+│  ├─ browser/session.js      本机 Chrome/Edge 持久化启动、Cloudflare/Turnstile 处理、取渲染后 HTML
+│  ├─ scraper/parse.js        cheerio 解析：排行、列表/搜索、详情（分组章节）、章节页
+│  ├─ service.js              URL 识别与高层抓取 API
+│  ├─ template.js             目录/文件名模板渲染与安全化、预览
+│  ├─ downloader.js           带代理/Referer 的图片下载、两轮重试、断点续传、manga.json
+│  └─ exporter/               book.js / epub.js / cbz.js / pdf.js / index.js
+├─ build/                     图标源文件 icon.svg 与生成的 icon.png / icon.ico
+├─ scripts/make-icon.js       图标生成脚本
+├─ test/                      自动化测试 run-tests.js 与真实页面解析样本 fixtures/
+├─ .github/workflows/build.yml  GitHub Actions：测试，打 tag 或手动触发时构建安装包
+├─ electron-builder.yml       NSIS 安装包配置
+├─ package.json / package-lock.json
+├─ LICENSE（MIT） / README.md / .gitignore
+```
+
+数据流：`service.js` 用真实浏览器取页面 HTML → `parse.js` 解析 → 界面选择/排序 → `downloader.js` 按模板下载并维护 `<下载目录>/<作品名>/manga.json` → `exporter/` 从 `manga.json` 收集页面导出。`node_modules/`、`release/` 等体积大或本地产物已被 `.gitignore` 排除，不进入版本库。
+
+## 测试与验证记录
+
+- `npm test`：**49 项全部通过**（使用真实抓取的页面样本 + 合成的测试小书）：
+  - 排行 50 条、列表 30 条/最多 1845 页、搜索 11 条；详情元数据与分组 17 章（含 1 章「暫缺」不可下载）；章节 28 页及上一话导航；
+  - 模板补零、非法字符替换、路径穿越清理、自定义目录顺序与预览；
+  - 合成小书导出 EPUB/CBZ/PDF：`mimetype` 首位、OPF 元数据、章节与页级目录顺序、书脊顺序、封面、ComicInfo、PDF 页数与尺寸、缺页容错。
+- 真实站点端到端（开发版与安装版均验证）：
+  - 搜索「海賊王」11 条并加载封面；《ONE PIECE航海王》解析 603 章（單話 473 / 單行本 110 / 番外篇 20）；
+  - 《A PRESTO破碎的記憶》共 17 章、可下载 16 章（第010回暫缺被禁用）；手动将第16回移到第15回之前并设置模板 `{comic}/{chapterIndex:2}. {chapter}` 后，生成 `01. 第16回/` 与 `02. 第15回/`，第16回 27/28 页（站点第 19 页固定 403 UserDisable）、第15回 26/26 页，共 53 页；
+  - 导出并校验：EPUB（2 章、53 页、目录顺序与手动顺序一致、`nav.xhtml` 与 `toc.ncx` 含章节及页级条目、XML 良构、引用零缺失）、2 个 CBZ（27 页 / 26 页 + ComicInfo.xml）、PDF 53 页；
+  - 本地模拟图床验证第二轮補頁：某页前 4 次返回 403、之后返回 200，程序在第二轮自动恢复该页；持续 403 的页面仅记为缺页。
+- 安装包验证（`MyComic-Downloader-1.0.0-Setup.exe`）：
+  - NSIS 静默安装到自定义目录成功，生成桌面与开始菜单快捷方式「MyComic 下載器」、卸载程序并写入 HKCU 卸载项；
+  - 安装后的 exe 文件属性：ProductName / FileDescription「MyComic Downloader」、版本 1.0.0.0、Company「MyComic Downloader contributors」；
+  - 启动已安装程序连接真实站点：排行榜 50 条、详情解析、三种格式导出（EPUB 53 页、CBZ 两份、PDF 53 页）均成功；
+  - 运行卸载程序后安装目录、快捷方式与卸载注册项均已清除。
+
+## 上传到 GitHub
+
+本目录已完成本地 git 初始化与首个提交（分支 `main`），可以直接推送：
+
+```bash
+git remote add origin https://github.com/<你的用户名>/mycomic-downloader.git
+git push -u origin main
+```
+
+- 仓库内仅包含源码、图标、测试样本与配置；`node_modules/`、`release/` 等体积大或本地产物已被 `.gitignore` 排除。若在网页端上传，请勿把 `node_modules/` 一起拖入。
+- 发布安装包：把 `MyComic-Downloader-1.0.0-Setup.exe` 作为 GitHub Release 的附件上传（不要提交进仓库）。推送 `v1.0.0` 标签（如 `git tag v1.0.0 && git push origin v1.0.0`）或手动运行 `Build` 工作流时，GitHub Actions 会运行测试、构建安装包并上传为 Artifact；打标签时还会自动附加到对应 Release。
+- CI 工作流（`.github/workflows/build.yml`）按 GitHub 托管 Windows 运行器编写，尚未在本机实际运行过；首次推送后请查看 Actions 结果。
+
+## 已知限制与声明
+
+1. **Cloudflare 验证**：mycomic.com 对部分页面发起托管挑战，纯 HTTP 客户端无法通过；程序依赖本机真实 Chrome/Edge 完成验证。若站点升级策略或代理 IP 被拦截，可能需要在弹出的浏览器窗口中手动完成验证；请勿删除用户数据目录下的 `browser-profile/`，否则需要重新验证。
+2. **站点改版风险**：解析基于当前页面结构（Tailwind/Flux 类名、Alpine `x-data` 章节数组），站点改版后可能失效，需要更新 `src/scraper/parse.js`。
+3. **内容范围**：仅支持站点公开可访问的作品与章节；需登录、购买或已下架的章节不在支持范围内；「暫缺」章节不可下载。
+4. **图床限制**：存在瞬时限流与对象级 `UserDisable` 403（详见「常见问题」），后者无法由客户端绕过。
+5. **PDF 没有书签/大纲**：PDF 按顺序合并页面并写入文档元数据；目录信息写入 EPUB（`nav.xhtml` 与 `toc.ncx`）。EPUB 页级目录在总页数超过 2500 时自动降为仅章节级目录。
+6. **单任务串行**：同时只运行一个下载任务或一个导出任务。
+7. **合规使用**：本工具仅用于个人学习与备份可公开访问的内容，请遵守站点条款、著作权法及所在地法律法规，不要用于批量转载或商业分发。

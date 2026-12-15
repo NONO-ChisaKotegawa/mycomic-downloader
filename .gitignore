@@ -1,0 +1,21 @@
+# 依赖与构建产物
+node_modules/
+release/
+dist/
+out/
+
+# 本地测试 / 调试产物
+_e2e/
+probe/
+_mc/
+
+# 日志与临时文件
+*.log
+npm-debug.log*
+*.tmp
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

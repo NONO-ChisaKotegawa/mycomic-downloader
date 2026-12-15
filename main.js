@@ -1,0 +1,272 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
+const fs = require('fs');
+const path = require('path');
+const T = require('./src/template');
+const { BrowserSession, findBrowser } = require('./src/browser/session');
+const { MyComicService, BASE } = require('./src/service');
+const { downloadComic, readMeta, bookDirFor, DEFAULT_UA, fetchImageWithRetry } = require('./src/downloader');
+const { exportBook } = require('./src/exporter');
+
+const userDataDir = process.env.MYCOMIC_USER_DATA || app.getPath('userData');
+app.setPath('userData', userDataDir);
+// 虚拟化 / 无独立显卡环境下避免 GPU 进程崩溃导致白屏或退出
+app.disableHardwareAcceleration();
+
+let mainWindow = null;
+let config = null;
+let session = null;
+let service = null;
+const state = { downloading: false, cancel: false, exporting: false };
+
+function configPath() { return path.join(userDataDir, 'config.json'); }
+
+function defaultConfig() {
+  return {
+    proxy: '',
+    browserPath: '',
+    downloadDir: path.join(app.getPath('downloads'), 'MyComic'),
+    exportDir: '',
+    chapterDirTpl: T.DEFAULT_CHAPTER_DIR_TPL,
+    imageNameTpl: T.DEFAULT_IMAGE_NAME_TPL,
+    concurrency: 4,
+  };
+}
+
+function loadConfig() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
+    return { ...defaultConfig(), ...raw };
+  } catch (e) {
+    return defaultConfig();
+  }
+}
+
+function saveConfig() {
+  try {
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.writeFileSync(configPath(), JSON.stringify(config, null, 2), 'utf8');
+  } catch (e) { /* ignore */ }
+}
+
+function send(channel, payload) {
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+  } catch (e) { /* ignore */ }
+}
+function pushLog(msg) { send('app:log', msg); }
+
+function ensureService(force = false) {
+  if (service && !force) return service;
+  if (session) { session.close().catch(() => {}); session = null; }
+  session = new BrowserSession({
+    profileDir: path.join(userDataDir, 'browser-profile'),
+    proxy: config.proxy,
+    executablePath: config.browserPath,
+    log: pushLog,
+  });
+  service = new MyComicService(session, pushLog);
+  return service;
+}
+
+function wrap(handler) {
+  return async (_event, ...args) => {
+    try {
+      const data = await handler(...args);
+      return { ok: true, data };
+    } catch (err) {
+      let msg = err && err.message ? err.message : String(err);
+      msg = msg.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '');
+      return { ok: false, error: msg };
+    }
+  };
+}
+
+function registerIpc() {
+  ipcMain.handle('config:get', wrap(async () => ({
+    ...config,
+    defaultConfig: defaultConfig(),
+    detectedBrowser: findBrowser(config.browserPath) || '',
+    userDataDir,
+    profileDir: path.join(userDataDir, 'browser-profile'),
+    defaults: { chapterDirTpl: T.DEFAULT_CHAPTER_DIR_TPL, imageNameTpl: T.DEFAULT_IMAGE_NAME_TPL },
+  })));
+
+  ipcMain.handle('config:set', wrap(async (patch) => {
+    if (!patch || typeof patch !== 'object') return config;
+    const prev = { proxy: config.proxy, browserPath: config.browserPath };
+    const allowed = ['proxy', 'browserPath', 'downloadDir', 'exportDir', 'chapterDirTpl', 'imageNameTpl', 'concurrency'];
+    for (const k of allowed) if (Object.prototype.hasOwnProperty.call(patch, k)) config[k] = patch[k];
+    config.proxy = String(config.proxy || '').trim();
+    config.browserPath = String(config.browserPath || '').trim();
+    config.concurrency = Math.max(1, Math.min(8, Number(config.concurrency) || 4));
+    if (!config.chapterDirTpl) config.chapterDirTpl = T.DEFAULT_CHAPTER_DIR_TPL;
+    if (!config.imageNameTpl) config.imageNameTpl = T.DEFAULT_IMAGE_NAME_TPL;
+    saveConfig();
+    if (prev.proxy !== config.proxy || prev.browserPath !== config.browserPath) {
+      ensureService(); // rebuild session with new settings (lazy launch)
+      pushLog(`[設定] 代理／瀏覽器已變更，工作階段將於下次操作時重新啟動`);
+    }
+    return config;
+  }));
+
+  ipcMain.handle('browser:test', wrap(async () => {
+    const svc = ensureService();
+    const t0 = Date.now();
+    await session.ensure();
+    const r = await svc.rank({ period: 'week' });
+    return {
+      ok: true, count: r.items.length, ms: Date.now() - t0,
+      firstTitle: r.items[0] ? r.items[0].title : '',
+      browser: session.executablePath, proxy: config.proxy,
+      profileDir: session.profileDir,
+    };
+  }));
+
+  ipcMain.handle('discover:rank', wrap(async (opts) => ensureService().rank(opts || {})));
+  ipcMain.handle('discover:list', wrap(async (opts) => ensureService().list(opts || {})));
+  ipcMain.handle('resolve:target', wrap(async (input) => ensureService().resolve(input)));
+  ipcMain.handle('comic:detail', wrap(async (id) => ensureService().detail(id)));
+  ipcMain.handle('chapter:info', wrap(async (id) => ensureService().chapter(id)));
+
+  ipcMain.handle('dialog:chooseDir', wrap(async ({ title, defaultPath } = {}) => {
+    const r = await dialog.showOpenDialog(mainWindow, {
+      title: title || '選擇目錄',
+      defaultPath: defaultPath || config.downloadDir || app.getPath('downloads'),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    return r.canceled || !r.filePaths.length ? '' : r.filePaths[0];
+  }));
+
+  ipcMain.handle('book:status', wrap(async ({ downloadDir, comicTitle } = {}) => {
+    const baseDir = downloadDir || config.downloadDir;
+    if (!baseDir || !comicTitle) return { exists: false };
+    const bookDir = bookDirFor(baseDir, { title: comicTitle });
+    const meta = readMeta(bookDir);
+    if (!meta || !meta.comic) return { exists: false, bookDir };
+    const chapters = (meta.chapters || []).slice().sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0)).map((c) => ({
+      id: c.id, title: c.title, orderIndex: c.orderIndex, pageCount: c.pageCount || (c.images || []).length,
+      missingPages: c.missingPages || [], dir: c.dir,
+    }));
+    return {
+      exists: chapters.length > 0, bookDir,
+      chapters,
+      totalPages: chapters.reduce((s, c) => s + c.pageCount, 0),
+      missingTotal: chapters.reduce((s, c) => s + c.missingPages.length, 0),
+    };
+  }));
+
+  ipcMain.handle('download:start', wrap(async ({ comic, chapters, options } = {}) => {
+    if (state.downloading) throw new Error('已有下載任務正在進行，請等待完成或先取消');
+    if (!comic || !Array.isArray(chapters) || !chapters.length) throw new Error('沒有選擇要下載的章節');
+    if (!options || !options.downloadDir) throw new Error('尚未設定下載目錄');
+    state.downloading = true;
+    state.cancel = false;
+    try {
+      const svc = ensureService();
+      await session.ensure();
+      const res = await downloadComic({
+        comic, chapters,
+        options: {
+          downloadDir: options.downloadDir,
+          chapterDirTpl: options.chapterDirTpl || config.chapterDirTpl,
+          imageNameTpl: options.imageNameTpl || config.imageNameTpl,
+          concurrency: options.concurrency || config.concurrency,
+          proxy: config.proxy,
+          userAgent: session.userAgent || DEFAULT_UA,
+          referer: BASE + '/',
+        },
+        service: svc,
+        hooks: {
+          onEvent: (evt) => send('download:event', evt),
+          isCancelled: () => state.cancel,
+        },
+      });
+      return res;
+    } finally {
+      state.downloading = false;
+      state.cancel = false;
+    }
+  }));
+
+  ipcMain.handle('download:cancel', wrap(async () => {
+    if (state.downloading) { state.cancel = true; return true; }
+    return false;
+  }));
+
+  ipcMain.handle('export:start', wrap(async ({ bookDir, formats, exportDir } = {}) => {
+    if (state.exporting) throw new Error('已有導出任務正在進行');
+    if (!bookDir) throw new Error('找不到已下載的書籍目錄，請先下載章節');
+    state.exporting = true;
+    try {
+      const res = await exportBook({
+        bookDir,
+        formats: formats || ['epub'],
+        exportDir: exportDir || config.exportDir || undefined,
+        proxy: config.proxy,
+        userAgent: (session && session.userAgent) || DEFAULT_UA,
+        onProgress: (evt) => send('export:event', evt),
+      });
+      return res;
+    } finally {
+      state.exporting = false;
+    }
+  }));
+
+  const imgCache = new Map();
+  ipcMain.handle('image:fetch', wrap(async (url) => {
+    if (!/^https:\/\/([a-z0-9-]+\.)*(biccam\.com|mycomic\.com)\//i.test(String(url || ''))) throw new Error('不支持的图片地址');
+    if (imgCache.has(url)) return imgCache.get(url);
+    const r = await fetchImageWithRetry(url, {
+      proxy: config.proxy, timeoutMs: 25000,
+      headers: { 'User-Agent': (session && session.userAgent) || DEFAULT_UA, Referer: BASE + '/' },
+    }, { retries: 1 });
+    const dataUrl = `data:${r.contentType};base64,${r.buffer.toString('base64')}`;
+    imgCache.set(url, dataUrl);
+    if (imgCache.size > 400) imgCache.delete(imgCache.keys().next().value);
+    return dataUrl;
+  }));
+
+  ipcMain.handle('shell:reveal', wrap(async (p) => { if (p) shell.showItemInFolder(p); return true; }));
+  ipcMain.handle('shell:openPath', wrap(async (p) => { if (p) return shell.openPath(p); return ''; }));
+}
+
+function createWindow() {
+  Menu.setApplicationMenu(null);
+  mainWindow = new BrowserWindow({
+    width: 1360,
+    height: 900,
+    minWidth: 1120,
+    minHeight: 720,
+    backgroundColor: '#f5f6f8',
+    title: 'MyComic 下載器',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  mainWindow.on('closed', () => { mainWindow = null; });
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
+  });
+  app.whenReady().then(() => {
+    config = loadConfig();
+    registerIpc();
+    createWindow();
+    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  });
+  app.on('window-all-closed', () => {
+    if (session) session.close().catch(() => {});
+    app.quit();
+  });
+  app.on('before-quit', () => { if (session) session.close().catch(() => {}); });
+}

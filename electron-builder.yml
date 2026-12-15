@@ -1,0 +1,50 @@
+appId: com.mycomic.downloader
+productName: MyComic Downloader
+copyright: Copyright © 2026 MyComic Downloader contributors
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - main.js
+  - preload.js
+  - package.json
+  - src/**/*
+  - renderer/**/*
+  - "!test/**"
+  - "!probe/**"
+  - "!scripts/**"
+  - "!build/**"
+  - "!**/*.md"
+
+asar: true
+asarUnpack:
+  - node_modules/sharp/**/*
+  - node_modules/@img/**/*
+npmRebuild: false
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+  artifactName: MyComic-Downloader-${version}-Setup.${ext}
+  requestedExecutionLevel: asInvoker
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: MyComic 下载器
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  uninstallDisplayName: MyComic 下载器
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+  unicode: true

@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: http: data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>MyComic 下载器</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo">MC</div>
+      <div>
+        <div class="brand-name">MyComic 下载器</div>
+        <div class="brand-sub">EPUB · CBZ · PDF</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <button class="nav-btn active" data-nav="rank"><span class="nav-ico">🏆</span>排行榜</button>
+      <button class="nav-btn" data-nav="search"><span class="nav-ico">🔍</span>搜索漫画</button>
+      <button class="nav-btn" data-nav="settings"><span class="nav-ico">⚙️</span>设置</button>
+    </nav>
+    <div class="side-foot">
+      <div class="side-status" id="sideBrowser">浏览器：<b>未连接</b></div>
+      <div class="side-tip">首次使用请到「设置」完成代理与浏览器配置，并点击“测试连接”。</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <input id="urlInput" type="text" placeholder="粘贴 mycomic 链接 / 作品 ID / 关键词，例如 https://mycomic.com/comics/1">
+      <button id="resolveBtn" class="btn primary">解析</button>
+    </header>
+
+    <!-- 排行榜 -->
+    <section class="view active" id="view-rank">
+      <div class="view-head">
+        <h1>漫画排行榜</h1>
+        <div class="head-actions">
+          <select id="rankPeriod" class="select">
+            <option value="week">周榜</option>
+            <option value="month">月榜</option>
+            <option value="all" selected>总榜（按浏览量）</option>
+          </select>
+          <button id="rankRefresh" class="btn">刷新</button>
+        </div>
+      </div>
+      <div class="card table-card">
+        <table class="rank-table">
+          <thead><tr><th style="width:64px">排名</th><th>作品</th><th style="width:150px">作者</th><th style="width:130px">最新章</th><th style="width:110px">更新</th><th style="width:70px">评分</th></tr></thead>
+          <tbody id="rankBody"><tr><td colspan="6" class="empty">点击“刷新”加载排行榜</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 搜索 -->
+    <section class="view" id="view-search">
+      <div class="view-head">
+        <h1 id="searchTitle">搜索漫画</h1>
+        <div class="head-actions">
+          <input id="searchInput" type="text" class="input" placeholder="输入漫画名、作者等关键词">
+          <button id="searchBtn" class="btn primary">搜索</button>
+        </div>
+      </div>
+      <div id="searchGrid" class="comic-grid"></div>
+      <div class="pager" id="searchPager" style="display:none">
+        <button id="pagePrev" class="btn">上一页</button>
+        <span id="pageInfo"></span>
+        <button id="pageNext" class="btn">下一页</button>
+      </div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="view" id="view-settings">
+      <div class="view-head"><h1>设置</h1></div>
+      <div class="card settings-card">
+        <div class="form-row">
+          <label>代理服务器</label>
+          <input id="setProxy" class="input" placeholder="http://127.0.0.1:7890（留空表示直连）">
+          <div class="hint">mycomic.com 位于 Cloudflare 之后，若直连无法通过验证，请填写本机代理地址；浏览器抓取与图片下载都会使用该代理。</div>
+        </div>
+        <div class="form-row">
+          <label>浏览器路径（可选）</label>
+          <input id="setBrowser" class="input" placeholder="留空则自动检测本机 Chrome / Edge">
+          <div class="hint" id="detectedBrowser"></div>
+        </div>
+        <div class="form-row">
+          <label>默认下载目录</label>
+          <div class="row">
+            <input id="setDownloadDir" class="input">
+            <button class="btn" id="setDownloadDirBtn">选择</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <label>默认导出目录（留空则使用下载目录）</label>
+          <div class="row">
+            <input id="setExportDir" class="input" placeholder="留空表示与下载目录相同">
+            <button class="btn" id="setExportDirBtn">选择</button>
+          </div>
+        </div>
+        <div class="form-actions">
+          <button id="saveSettings" class="btn primary">保存设置</button>
+          <button id="testConn" class="btn">测试连接</button>
+          <span id="testResult" class="test-result"></span>
+        </div>
+      </div>
+      <div class="card settings-card">
+        <h3>运行日志</h3>
+        <pre id="appLog" class="log tall"></pre>
+      </div>
+      <div class="card settings-card help-card">
+        <h3>目录与文件模板说明</h3>
+        <p>章节目录模板以“/”分隔层级，可自由调整目录顺序与层数；图片名模板只填文件名（扩展名会自动追加）。变量支持补零写法，例如 <code>{chapterIndex:3}</code> 会输出 <code>001</code>。</p>
+        <ul>
+          <li><code>{comic}</code> 作品名　<code>{author}</code> 作者　<code>{year}</code> 年份</li>
+          <li><code>{chapter}</code> 章节名　<code>{chapterId}</code> 章节 ID　<code>{group}</code> 章节分组（单话/番外篇等）</li>
+          <li><code>{chapterIndex}</code> 章节在下载顺序中的序号（从 1 开始）</li>
+          <li><code>{pageIndex}</code> / <code>{page}</code> 页码（从 1 开始）　<code>{ext}</code> 图片扩展名</li>
+        </ul>
+        <p>默认模板：章节 <code>{comic}/{chapterIndex:3} - {chapter}</code>，图片 <code>{pageIndex:3}</code>。按模板生成的章节顺序即最终下载顺序，也是 EPUB/PDF 中的页面顺序和目录顺序。</p>
+      </div>
+    </section>
+
+    <!-- 详情 -->
+    <section class="view" id="view-detail">
+      <div class="detail-top">
+        <button id="backBtn" class="btn ghost">← 返回</button>
+        <span id="detailLoading" class="muted" style="display:none">正在解析作品信息，请稍候…</span>
+      </div>
+      <div id="detailBody" style="display:none">
+        <div class="comic-head card">
+          <div class="cover-wrap"><img id="comicCover" class="cover" alt="封面"></div>
+          <div class="comic-info">
+            <h1 id="comicTitle"></h1>
+            <div class="comic-meta" id="comicMeta"></div>
+            <div class="tags" id="comicTags"></div>
+            <p class="desc" id="comicDesc"></p>
+            <button id="descToggle" class="btn ghost small" style="display:none;margin:-4px 0 8px -8px">展开简介 ▾</button>
+            <div class="comic-extra" id="comicExtra"></div>
+          </div>
+        </div>
+
+        <div class="detail-grid">
+          <div class="card chapters-card">
+            <div class="chapters-toolbar">
+              <div class="tool-left">
+                <span class="label">章节排序</span>
+                <select id="orderMode" class="select">
+                  <option value="asc">正序（由旧到新）</option>
+                  <option value="desc">倒序（由新到旧，站点顺序）</option>
+                  <option value="manual">手动排序（拖拽或 ▲▼ 调整）</option>
+                </select>
+              </div>
+              <div class="tool-right">
+                <button id="selAll" class="btn small">全选</button>
+                <button id="selNone" class="btn small">全不选</button>
+                <span id="selCount" class="muted"></span>
+              </div>
+            </div>
+            <div id="chapterList" class="chapter-list"></div>
+          </div>
+
+          <div class="side-panels">
+            <div class="card panel">
+              <h3>下载设置</h3>
+              <label class="field">下载目录
+                <div class="row"><input id="dlDir" class="input"><button id="dlDirBtn" class="btn small">选择</button></div>
+              </label>
+              <label class="field">章节目录模板
+                <input id="chapterDirTpl" class="input" spellcheck="false">
+              </label>
+              <label class="field">图片名称模板
+                <input id="imageNameTpl" class="input" spellcheck="false">
+              </label>
+              <div class="preview-box"><div class="preview-label">路径预览（第 1 个选中章节）</div><div id="pathPreview" class="preview-path"></div></div>
+              <label class="field inline">同时下载
+                <select id="concurrency" class="select">
+                  <option value="2">2 页</option><option value="3">3 页</option><option value="4" selected>4 页</option><option value="6">6 页</option><option value="8">8 页</option>
+                </select>
+              </label>
+              <div class="btn-row">
+                <button id="downloadBtn" class="btn primary block">下载选中章节</button>
+                <button id="cancelBtn" class="btn danger" style="display:none">取消</button>
+              </div>
+              <div class="progress" id="dlProgressBox" style="display:none">
+                <div class="bar"><i id="dlBar"></i></div>
+                <div class="ptext" id="dlPct">0%</div>
+              </div>
+              <pre id="dlLog" class="log"></pre>
+            </div>
+
+            <div class="card panel">
+              <h3>导出</h3>
+              <div id="bookStatus" class="book-status">尚未下载章节</div>
+              <label class="check"><input type="checkbox" id="fmtEpub" checked> <span><b>EPUB</b>（整本合一，含完整目录）</span></label>
+              <label class="check"><input type="checkbox" id="fmtCbz"> <span><b>CBZ</b>（每章打包为一个 .cbz，含 ComicInfo）</span></label>
+              <label class="check"><input type="checkbox" id="fmtPdf"> <span><b>PDF</b>（整本合一）</span></label>
+              <label class="field">导出目录
+                <div class="row"><input id="expDir" class="input"><button id="expDirBtn" class="btn small">选择</button></div>
+              </label>
+              <button id="exportBtn" class="btn primary block" disabled>导出已下载章节</button>
+              <div class="progress" id="expProgressBox" style="display:none">
+                <div class="bar"><i id="expBar"></i></div>
+                <div class="ptext" id="expText"></div>
+              </div>
+              <div id="expResults" class="exp-results"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="toast" class="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
