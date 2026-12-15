@@ -117,6 +117,7 @@ npm run icon           # 由 build/icon.svg 重新生成 build/icon.png 与 buil
 ```
 
 - 国内网络构建时可先设置镜像与代理，例如：`ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`、`ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/`，并配置 `HTTPS_PROXY`。
+- 构建脚本已显式带 `--publish never`：electron-builder 26 在 CI 中检测到标签构建时会自动尝试发布到 GitHub Release，缺少 `GH_TOKEN` 就会以 `GitHub Personal Access Token is not set` 报错；关闭自动发布后，由工作流里的 `softprops/action-gh-release` 使用 `GITHUB_TOKEN` 上传安装包。
 - 应用图标与打包配置位于 `build/` 与 `electron-builder.yml`；本机实测生成 `MyComic-Downloader-1.0.0-Setup.exe` 约 128 MB。
 - 用户数据默认位置：`%APPDATA%\MyComic Downloader\`（`config.json` 与 `browser-profile/`）；可用环境变量 `MYCOMIC_USER_DATA` 指向其他目录。卸载默认保留该目录。
 
@@ -174,7 +175,7 @@ git push -u origin main
 
 - 仓库内仅包含源码、图标、测试样本与配置；`node_modules/`、`release/` 等体积大或本地产物已被 `.gitignore` 排除。若在网页端上传，请勿把 `node_modules/` 一起拖入。
 - 发布安装包：把 `MyComic-Downloader-1.0.0-Setup.exe` 作为 GitHub Release 的附件上传（不要提交进仓库）。推送 `v1.0.0` 标签（如 `git tag v1.0.0 && git push origin v1.0.0`）或手动运行 `Build` 工作流时，GitHub Actions 会运行测试、构建安装包并上传为 Artifact；打标签时还会自动附加到对应 Release。
-- CI 工作流（`.github/workflows/build.yml`）按 GitHub 托管 Windows 运行器编写，尚未在本机实际运行过；首次推送后请查看 Actions 结果。
+- CI 工作流（`.github/workflows/build.yml`）按 GitHub 托管 Windows 运行器编写。首次在标签 `v1.0.0` 上运行时，`Build installer` 任务因 electron-builder 在 CI 标签构建中自动发布、缺少 `GH_TOKEN` 而失败（`GitHub Personal Access Token is not set`）；已在构建脚本加入 `--publish never` 并在本地模拟同样的 CI 环境（GitHub 远程、`CI=true`、`GITHUB_REF=refs/tags/v1.0.0`）复测构建成功，真实 GitHub 运行器仍需推送修复后确认。
 
 ## 已知限制与声明
 
