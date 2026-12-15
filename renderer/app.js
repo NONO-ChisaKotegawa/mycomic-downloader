@@ -24,6 +24,12 @@
     dlCtx: { total: 0, index: 0, done: 0, pages: 0 },
     search: { q: '', page: 1, maxPage: 1, url: null },
     logLines: [],
+    manager: { active: null, history: [], library: [], libraryDir: '', loaded: false },
+    managerExportBook: null,
+    expTarget: 'detail',
+    cancelRequested: false,
+    mgrTimer: null,
+    mgrRefreshFull: false,
   };
 
   let toastTimer = null;
@@ -383,6 +389,7 @@
     $('#downloadBtn').textContent = on ? '下载中…' : '下载选中章节';
     $('#cancelBtn').style.display = on ? '' : 'none';
     $('#dlProgressBox').style.display = on ? 'flex' : 'flex';
+    updateNavBadge();
     updateExportBtn();
   }
   function updateExportBtn() {
@@ -405,6 +412,7 @@
     } catch (e) { /* ignore config save failure */ }
 
     state.chapterStatus = new Map();
+    state.cancelRequested = false;
     renderChapters();
     $('#dlLog').innerHTML = '';
     dlLog(`开始下载 ${ordered.length} 章（顺序即列表当前顺序）`);
@@ -419,15 +427,19 @@
         options: { downloadDir, chapterDirTpl, imageNameTpl, concurrency },
       });
       setDownloadUI(false);
+      state.cancelRequested = false;
       dlProgress(100, '100%');
       dlLog(`完成：成功 ${res.done} 章，失败 ${res.failed} 章，共下载 ${res.pages} 页`
         + (res.skippedFiles ? `（跳过已存在 ${res.skippedFiles} 页）` : '') + (res.cancelled ? '，任务已取消' : ''),
         res.failed ? 'warn' : 'ok');
       for (const er of res.errors || []) dlLog(`失败：${er.title} — ${er.message}`, 'err');
       await refreshBookStatus();
+      if (isManagerView()) await refreshManager(true);
       toast(res.failed ? `下载完成，${res.failed} 章失败` : '下载完成', res.failed ? 'err' : 'ok');
     } catch (e) {
       setDownloadUI(false);
+      state.cancelRequested = false;
+      if (isManagerView()) await refreshManager(true);
       dlLog('下载中断：' + e.message, 'err');
       toast(e.message, 'err', 5000);
       await refreshBookStatus();
@@ -479,6 +491,273 @@
       default:
         break;
     }
+    if (evt.type === 'finished') {
+      state.cancelRequested = false;
+      scheduleManagerRefresh(true);
+    } else if (['start', 'chapter-start', 'page', 'chapter-done', 'chapter-error', 'retry-pass', 'page-recovered'].includes(evt.type)) {
+      scheduleManagerRefresh(false);
+    }
+  }
+
+  /* ---------------- download manager ---------------- */
+  function fmtTime(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  function isManagerView() {
+    const el = $('#view-manager');
+    return !!(el && el.classList.contains('active'));
+  }
+  function updateNavBadge() {
+    const badge = $('#navMgrBadge');
+    if (badge) badge.style.display = state.downloading ? '' : 'none';
+  }
+  const TASK_STATUS = {
+    running: ['下载中', 'downloading'],
+    completed: ['已完成', 'done'],
+    partial: ['部分失败', 'warn'],
+    failed: ['失败', 'error'],
+    cancelled: ['已取消', 'muted'],
+  };
+
+  async function refreshManager(full = false, light = false) {
+    try {
+      const t = await api.tasksList();
+      state.manager.active = t.active || null;
+      state.manager.history = t.history || [];
+      if (light) {
+        if (t.active) { renderManagerActive(); return; }
+        full = true;
+        light = false;
+      }
+      if (full || !state.manager.loaded) {
+        const lib = await api.scanLibrary();
+        state.manager.library = lib.books || [];
+        state.manager.libraryDir = lib.downloadDir || '';
+        state.manager.loaded = true;
+        try { state.config = await api.getConfig(); } catch (e) { /* ignore */ }
+        updateExportBtn();
+      }
+      if (isManagerView()) {
+        updateNavBadge();
+        renderManager();
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  function scheduleManagerRefresh(full = false) {
+    if (!isManagerView()) return;
+    state.mgrRefreshFull = state.mgrRefreshFull || full;
+    if (state.mgrTimer) return;
+    state.mgrTimer = setTimeout(() => {
+      state.mgrTimer = null;
+      const f = state.mgrRefreshFull;
+      state.mgrRefreshFull = false;
+      refreshManager(f, !f);
+    }, 300);
+  }
+
+  function renderManager() {
+    const dir = state.manager.libraryDir || (state.config && state.config.downloadDir) || '';
+    const dl = $('#managerDirLabel');
+    if (dl) { dl.textContent = dir ? `当前下载目录：${dir}` : ''; dl.title = dir; }
+    renderManagerActive();
+    renderLibrary();
+    renderTasks();
+  }
+
+  function renderManagerActive() {
+    const box = $('#managerActive');
+    if (!box) return;
+    const a = state.manager.active;
+    if (!a) {
+      box.innerHTML = `<div class="mgr-idle"><div class="mgr-idle-title">当前没有正在进行的下载任务</div>
+        <div class="muted">在作品详情页勾选章节并点击「下载选中章节」后，这里会显示实时进度并可随时取消；下载期间也可以切换到其他页面继续浏览。</div></div>`;
+      return;
+    }
+    const task = a.task || {};
+    const p = a.progress || {};
+    const pct = Math.max(0, Math.min(100, Math.round(p.percent || 0)));
+    const cancelling = !!state.cancelRequested;
+    box.innerHTML = `
+      <div class="mgr-active-head">
+        <div class="mgr-active-title"><span class="badge">下载中</span><b>${esc(task.comicTitle || '')}</b>
+          <span class="muted">已完成 ${task.doneChapters || 0} / ${task.totalChapters || 0} 章</span></div>
+        <button id="mgrCancelBtn" class="btn danger small" ${cancelling ? 'disabled' : ''}>${cancelling ? '正在取消…' : '取消下载'}</button>
+      </div>
+      <div class="mgr-active-phase" id="mgrActivePhase">${esc(p.phase || '准备中')}</div>
+      <div class="progress"><div class="bar"><i id="mgrBar" style="width:${pct}%"></i></div><div class="ptext">${pct}%</div></div>
+      <div class="mgr-active-path muted">${esc(task.bookDir || '')}</div>`;
+    const btn = $('#mgrCancelBtn');
+    if (btn) {
+      btn.addEventListener('click', async () => {
+        if (state.cancelRequested) return;
+        state.cancelRequested = true;
+        btn.disabled = true;
+        btn.textContent = '正在取消…';
+        try {
+          await api.downloadCancel();
+          toast('已请求取消，等待当前页面完成…', 'warn');
+          scheduleManagerRefresh(false);
+        } catch (e) { toast(e.message, 'err'); }
+      });
+    }
+  }
+
+  function renderLibrary() {
+    const box = $('#libraryList');
+    if (!box) return;
+    const books = state.manager.library || [];
+    const kw = ($('#libraryFilter').value || '').trim().toLowerCase();
+    const list = kw ? books.filter((b) => `${b.comic.title} ${b.comic.author || ''}`.toLowerCase().includes(kw)) : books;
+    $('#libraryCount').textContent = books.length ? `（${books.length} 部${kw ? `，匹配 ${list.length} 部` : ''}）` : '';
+    if (!books.length) {
+      box.innerHTML = `<div class="empty-box">还没有已下载的作品。下载至少一章后，作品会自动出现在这里。
+        <div class="muted" style="margin-top:6px">下载目录：${esc(state.manager.libraryDir || (state.config && state.config.downloadDir) || '未设置')}</div></div>`;
+      return;
+    }
+    if (!list.length) { box.innerHTML = '<div class="empty-box">没有匹配的作品</div>'; return; }
+    box.innerHTML = list.map((b) => {
+      const c = b.comic || {};
+      const cover = c.cover ? `<img data-cover="${esc(c.cover)}" alt="">` : '<span class="ph">📖</span>';
+      return `<div class="library-item card" data-book="${esc(b.bookDir)}">
+        <div class="lib-cover">${cover}</div>
+        <div class="lib-main">
+          <div class="lib-title">${esc(c.title || '未命名')}</div>
+          <div class="lib-meta">
+            ${c.author ? `<span>${esc(c.author)}</span><span>·</span>` : ''}
+            <span>已下载 <b>${b.chapterCount}</b> 章</span><span>·</span>
+            <span><b>${b.pageCount}</b> / ${b.expectedPages} 页</span>
+            ${b.missingPages ? `<span class="badge warn">缺 ${b.missingPages} 页</span>` : '<span class="badge done">完整</span>'}
+            <span>· 更新 ${esc(fmtTime(b.updatedAt))}</span>
+          </div>
+          <div class="lib-path" title="${esc(b.bookDir)}">${esc(b.bookDir)}</div>
+          <div class="lib-actions">
+            <button class="btn small" data-lib-act="open">打开目录</button>
+            ${c.id ? '<button class="btn small" data-lib-act="detail">查看详情</button>' : ''}
+            <button class="btn small" data-lib-act="export">导出…</button>
+            ${b.missingPages ? `<button class="btn small" data-lib-act="repair">补缺页（${b.missingPages}）</button>` : ''}
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+    loadCovers(box);
+  }
+
+  function renderTasks() {
+    const box = $('#taskList');
+    if (!box) return;
+    const list = state.manager.history || [];
+    const clearBtn = $('#clearTasks');
+    if (clearBtn) clearBtn.disabled = !list.length;
+    if (!list.length) {
+      box.innerHTML = '<div class="empty-box">暂无下载记录。完成或取消一次下载后，这里会保留最近 30 条任务摘要（只记录任务，不删除磁盘文件）。</div>';
+      return;
+    }
+    box.innerHTML = list.map((t) => {
+      const st = TASK_STATUS[t.status] || [t.status || '未知', 'muted'];
+      const errTxt = t.errors && t.errors.length
+        ? ` · 中断/失败：${esc(t.errors[0].title || '')} ${esc(t.errors[0].message || '')}` : '';
+      return `<div class="task-item" data-task="${esc(t.id)}">
+        <div class="task-main">
+          <div class="task-title">${esc(t.comicTitle || '未命名')}<span class="task-status ${st[1]}">${esc(st[0])}</span></div>
+          <div class="task-meta">${esc(fmtTime(t.startedAt))} → ${esc(fmtTime(t.finishedAt))} · 章节 ${t.doneChapters || 0}/${t.totalChapters || 0}${t.failedChapters ? `（失败 ${t.failedChapters}）` : ''} · 本次下载 ${t.pages || 0} 页${t.skippedFiles ? ` · 跳过已存在 ${t.skippedFiles} 页` : ''}${errTxt}</div>
+        </div>
+        ${t.bookDir ? `<button class="btn small" data-task-open="${esc(t.bookDir)}">打开目录</button>` : ''}
+        <button class="btn ghost small" data-task-del="${esc(t.id)}" title="仅删除这条记录，不删除磁盘文件">删除</button>
+      </div>`;
+    }).join('');
+  }
+
+  function mExpLog(text, cls) {
+    const el = $('#mExpLog');
+    const div = document.createElement('div');
+    if (cls) div.className = cls;
+    div.textContent = text;
+    el.appendChild(div);
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function openManagerExport(book) {
+    state.managerExportBook = book;
+    const c = book.comic || {};
+    $('#mExpTitle').textContent = `导出《${c.title || '作品'}》`;
+    $('#mExpSub').textContent = `已下载 ${book.chapterCount} 章 · ${book.pageCount} 页`
+      + (book.missingPages ? `（缺页 ${book.missingPages} 页会在导出时自动跳过）` : '');
+    $('#mFmtEpub').checked = true;
+    $('#mFmtCbz').checked = false;
+    $('#mFmtPdf').checked = false;
+    $('#mExpDir').value = (state.config && (state.config.exportDir || state.config.downloadDir)) || book.bookDir || '';
+    $('#mExpResults').innerHTML = '';
+    $('#mExpLog').innerHTML = '';
+    $('#mExpProgressBox').style.display = 'none';
+    $('#mExpBar').style.width = '0%';
+    $('#mExpText').textContent = '';
+    $('#mExpStart').disabled = false;
+    $('#mExpStart').textContent = '开始导出';
+    $('#exportModal').hidden = false;
+  }
+  function closeManagerExport() {
+    if (state.exporting && state.expTarget === 'manager') { toast('正在导出，请等待完成后再关闭', 'warn'); return; }
+    $('#exportModal').hidden = true;
+    state.managerExportBook = null;
+  }
+  async function startManagerExport() {
+    const book = state.managerExportBook;
+    if (!book || state.exporting) return;
+    const formats = [];
+    if ($('#mFmtEpub').checked) formats.push('epub');
+    if ($('#mFmtCbz').checked) formats.push('cbz');
+    if ($('#mFmtPdf').checked) formats.push('pdf');
+    if (!formats.length) { toast('请至少选择一种导出格式', 'err'); return; }
+    const exportDir = $('#mExpDir').value.trim();
+    try {
+      await api.setConfig({ exportDir });
+      state.config = await api.getConfig();
+    } catch (e) { /* ignore */ }
+    state.exporting = true;
+    state.expTarget = 'manager';
+    const btn = $('#mExpStart');
+    btn.disabled = true;
+    btn.textContent = '导出中…';
+    $('#mExpResults').innerHTML = '';
+    $('#mExpLog').innerHTML = '';
+    $('#mExpProgressBox').style.display = 'flex';
+    $('#mExpBar').style.width = '0%';
+    $('#mExpText').textContent = '准备中…';
+    try {
+      const res = await api.exportStart({ bookDir: book.bookDir, formats, exportDir: exportDir || undefined });
+      $('#mExpBar').style.width = '100%';
+      $('#mExpText').textContent = '完成';
+      mExpLog(`导出完成：生成 ${(res.results || []).length} 个文件` + ((res.errors || []).length ? `，${res.errors.length} 项失败` : ''), (res.errors || []).length ? 'warn' : 'ok');
+      for (const er of res.errors || []) mExpLog(`✗ ${er.format.toUpperCase()}：${er.message}`, 'err');
+      const parts = [];
+      for (const r of res.results || []) {
+        parts.push(`<div class="exp-item">
+          <span class="exp-name" title="${esc(r.path)}">${esc(baseName(r.path))}</span>
+          <span class="exp-meta">${esc(r.format.toUpperCase())}${r.pages ? ' · ' + r.pages + ' 页' : ''} · ${fmtSize(r.size)}</span>
+          <button class="btn small" data-reveal="${esc(r.path)}">打开位置</button>
+        </div>`);
+      }
+      for (const er of res.errors || []) {
+        parts.push(`<div class="exp-item" style="border-color:#f2c4bf;background:#fff5f4"><span class="exp-name" style="color:#b03225">${esc(er.format.toUpperCase())} 失败：${esc(er.message)}</span></div>`);
+      }
+      $('#mExpResults').innerHTML = parts.join('');
+      toast((res.errors || []).length ? '导出完成，部分格式失败' : '导出完成', (res.errors || []).length ? 'err' : 'ok');
+    } catch (e) {
+      mExpLog('导出失败：' + e.message, 'err');
+      toast(e.message, 'err', 5000);
+    } finally {
+      state.exporting = false;
+      state.expTarget = 'detail';
+      btn.disabled = false;
+      btn.textContent = '开始导出';
+    }
   }
 
   /* ---------------- book status & export ---------------- */
@@ -527,6 +806,7 @@
 
   async function startExport() {
     if (state.exporting) return;
+    state.expTarget = 'detail';
     if (!state.book || !state.book.exists) { toast('请先下载章节', 'err'); return; }
     const formats = [];
     if ($('#fmtEpub').checked) formats.push('epub');
@@ -576,6 +856,14 @@
   }
   function onExportEvent(evt) {
     if (!evt) return;
+    if (state.expTarget === 'manager') {
+      const fmtM = (evt.format || '').toUpperCase();
+      if (evt.type === 'format-start') { mExpLog(`开始导出 ${fmtM}…`); $('#mExpText').textContent = `${fmtM} 准备中`; $('#mExpBar').style.width = '2%'; }
+      else if (evt.type === 'progress') { $('#mExpBar').style.width = Math.max(0, Math.min(100, evt.percent || 0)) + '%'; $('#mExpText').textContent = `${fmtM} · ${evt.text || ''}`; }
+      else if (evt.type === 'format-done') { $('#mExpBar').style.width = '100%'; $('#mExpText').textContent = `${fmtM} 完成`; }
+      else if (evt.type === 'format-error') mExpLog(`${fmtM} 失败：${evt.message}`, 'err');
+      return;
+    }
     const fmt = (evt.format || '').toUpperCase();
     if (evt.type === 'format-start') { expLog(`开始导出 ${fmt}…`); expProgress(2, `${fmt} 准备中`); }
     else if (evt.type === 'progress') expProgress(evt.percent || 0, `${fmt} · ${evt.text || ''}`);
@@ -642,7 +930,11 @@
 
   /* ---------------- events ---------------- */
   function bindEvents() {
-    $$('.nav-btn').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.nav)));
+    $$('.nav-btn').forEach((b) => b.addEventListener('click', () => {
+      const nav = b.dataset.nav;
+      switchView(nav);
+      if (nav === 'manager') refreshManager(true);
+    }));
     $('#rankRefresh').addEventListener('click', () => loadRank());
     $('#rankPeriod').addEventListener('change', () => loadRank());
     $('#rankBody').addEventListener('click', (e) => {
@@ -767,8 +1059,81 @@
     $('#downloadBtn').addEventListener('click', startDownload);
     $('#cancelBtn').addEventListener('click', async () => {
       $('#cancelBtn').disabled = true;
+      state.cancelRequested = true;
       try { await api.downloadCancel(); dlLog('已请求取消，等待当前页面完成…', 'warn'); } catch (e) {}
       setTimeout(() => { $('#cancelBtn').disabled = false; }, 1500);
+    });
+
+    // download manager events
+    $('#managerRefresh').addEventListener('click', () => refreshManager(true));
+    $('#libraryFilter').addEventListener('input', renderLibrary);
+    $('#libraryList').addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-lib-act]');
+      if (!btn) return;
+      const item = btn.closest('.library-item');
+      const bookDir = item && item.dataset.book;
+      const book = (state.manager.library || []).find((b) => b.bookDir === bookDir);
+      if (!book) return;
+      const act = btn.dataset.libAct;
+      if (act === 'open') {
+        try { const errMsg = await api.openPath(bookDir); if (errMsg) toast('打开失败：' + errMsg, 'err'); }
+        catch (err) { toast(err.message, 'err'); }
+      } else if (act === 'detail') {
+        if (book.comic && book.comic.id) openComic(Number(book.comic.id));
+      } else if (act === 'export') {
+        openManagerExport(book);
+      } else if (act === 'repair') {
+        const oldText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '补缺页中…';
+        try {
+          const r = await api.repairBook({ bookDir });
+          if (r.repaired > 0) {
+            toast(`补回 ${r.repaired} 页` + (r.stillMissing ? `，仍有 ${r.stillMissing} 页被图床禁用（403）` : '，缺页已全部补齐'), 'ok', 4500);
+          } else {
+            toast(`没有可补回的页面，仍有 ${r.stillMissing} 页被图床禁用（HTTP 403 UserDisable）`, 'err', 5000);
+            btn.disabled = false; btn.textContent = oldText;
+          }
+          await refreshManager(true);
+        } catch (err) {
+          toast('补缺页失败：' + err.message, 'err', 5000);
+          btn.disabled = false; btn.textContent = oldText;
+        }
+      }
+    });
+    $('#taskList').addEventListener('click', async (e) => {
+      const openBtn = e.target.closest('button[data-task-open]');
+      if (openBtn) {
+        try { const errMsg = await api.openPath(openBtn.dataset.taskOpen); if (errMsg) toast('打开失败：' + errMsg, 'err'); }
+        catch (err) { toast(err.message, 'err'); }
+        return;
+      }
+      const delBtn = e.target.closest('button[data-task-del]');
+      if (delBtn) {
+        try { await api.tasksRemove(delBtn.dataset.taskDel); await refreshManager(false); }
+        catch (err) { toast(err.message, 'err'); }
+      }
+    });
+    $('#clearTasks').addEventListener('click', async () => {
+      if (!(state.manager.history || []).length) return;
+      if (!window.confirm('确定清空全部下载记录吗？\n只清除记录，不会删除磁盘上的作品文件。')) return;
+      try { await api.tasksClear(); await refreshManager(false); toast('下载记录已清空', 'ok'); }
+      catch (err) { toast(err.message, 'err'); }
+    });
+    // manager export modal
+    $('#mExpClose').addEventListener('click', closeManagerExport);
+    $('#exportModal').addEventListener('click', (e) => { if (e.target === $('#exportModal')) closeManagerExport(); });
+    $('#mExpDirBtn').addEventListener('click', async () => {
+      const d = await api.chooseDir({ title: '选择导出目录', defaultPath: $('#mExpDir').value || undefined });
+      if (d) $('#mExpDir').value = d;
+    });
+    $('#mExpStart').addEventListener('click', startManagerExport);
+    $('#mExpResults').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-reveal]');
+      if (btn) api.reveal(btn.dataset.reveal).catch(() => {});
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !$('#exportModal').hidden) closeManagerExport();
     });
     $('#exportBtn').addEventListener('click', startExport);
     $('#expResults').addEventListener('click', (e) => {

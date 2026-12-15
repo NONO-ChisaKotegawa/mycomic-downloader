@@ -7,6 +7,7 @@ const { BrowserSession, findBrowser } = require('./src/browser/session');
 const { MyComicService, BASE } = require('./src/service');
 const { downloadComic, readMeta, bookDirFor, DEFAULT_UA, fetchImageWithRetry } = require('./src/downloader');
 const { exportBook } = require('./src/exporter');
+const { scanLibrary, repairBook } = require('./src/library');
 
 const userDataDir = process.env.MYCOMIC_USER_DATA || app.getPath('userData');
 app.setPath('userData', userDataDir);
@@ -17,7 +18,7 @@ let mainWindow = null;
 let config = null;
 let session = null;
 let service = null;
-const state = { downloading: false, cancel: false, exporting: false };
+const state = { downloading: false, cancel: false, exporting: false, currentTask: null, currentTaskProgress: null, tasks: [] };
 
 function configPath() { return path.join(userDataDir, 'config.json'); }
 
@@ -47,6 +48,32 @@ function saveConfig() {
     fs.mkdirSync(userDataDir, { recursive: true });
     fs.writeFileSync(configPath(), JSON.stringify(config, null, 2), 'utf8');
   } catch (e) { /* ignore */ }
+}
+
+/* ---------------- 下载任务记录（持久化在用户数据目录） ---------------- */
+const TASKS_FILE = 'download-tasks.json';
+const TASKS_LIMIT = 30;
+
+function loadTasks() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(userDataDir, TASKS_FILE), 'utf8'));
+    if (raw && Array.isArray(raw.tasks)) return raw.tasks.filter((t) => t && typeof t === 'object' && t.id).slice(0, TASKS_LIMIT);
+  } catch (e) { /* ignore */ }
+  return [];
+}
+
+function saveTasks() {
+  try {
+    fs.mkdirSync(userDataDir, { recursive: true });
+    const file = path.join(userDataDir, TASKS_FILE);
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ tasks: state.tasks.slice(0, TASKS_LIMIT) }, null, 2), 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (e) { /* ignore */ }
+}
+
+function newTaskId() {
+  return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
 }
 
 function send(channel, payload) {
@@ -162,6 +189,73 @@ function registerIpc() {
     if (!options || !options.downloadDir) throw new Error('尚未設定下載目錄');
     state.downloading = true;
     state.cancel = false;
+
+    const task = {
+      id: newTaskId(),
+      comicId: comic.id,
+      comicTitle: comic.title || '',
+      cover: comic.cover || '',
+      downloadDir: options.downloadDir,
+      bookDir: bookDirFor(options.downloadDir, comic),
+      totalChapters: chapters.length,
+      doneChapters: 0,
+      failedChapters: 0,
+      pages: 0,
+      skippedFiles: 0,
+      status: 'running',
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      errors: [],
+    };
+    state.currentTask = task;
+    state.currentTaskProgress = { chapterIndex: 0, chapterTitle: '', chapterDone: 0, chapterTotal: 0, pageDone: 0, pageTotal: 0, percent: 0, phase: '准备中' };
+
+    const finishTask = (status, extra = {}) => {
+      Object.assign(task, extra, { status, finishedAt: new Date().toISOString() });
+      if (state.currentTask === task) state.currentTask = null;
+      state.currentTaskProgress = null;
+      const idx = state.tasks.findIndex((t) => t.id === task.id);
+      if (idx >= 0) state.tasks.splice(idx, 1);
+      state.tasks.unshift({ ...task });
+      if (state.tasks.length > TASKS_LIMIT) state.tasks.length = TASKS_LIMIT;
+      saveTasks();
+    };
+
+    const onEvent = (evt) => {
+      const p = state.currentTaskProgress;
+      if (p && evt) {
+        const total = task.totalChapters || 1;
+        if (evt.type === 'chapter-start') {
+          p.chapterIndex = evt.index || 0;
+          p.chapterTitle = evt.title || '';
+          p.chapterDone = 0;
+          p.chapterTotal = 0;
+          p.pageDone = 0;
+          p.pageTotal = 0;
+          p.phase = `第 ${evt.index}/${evt.total} 章：${evt.title || ''}`;
+          p.percent = Math.max(0, Math.min(100, (((evt.index || 1) - 1) / total) * 100));
+        } else if (evt.type === 'page') {
+          p.chapterIndex = evt.index || p.chapterIndex;
+          p.chapterTitle = evt.title || p.chapterTitle;
+          p.chapterDone = evt.done || 0;
+          p.chapterTotal = evt.total || 0;
+          p.pageDone = evt.done || 0;
+          p.pageTotal = evt.total || 0;
+          p.phase = `第 ${evt.index}/${evt.total} 章 · 页 ${evt.done}/${evt.total}`;
+          p.percent = Math.max(0, Math.min(100, ((((evt.index || 1) - 1) + (evt.done || 0) / Math.max(1, evt.total || 1)) / total) * 100));
+        } else if (evt.type === 'retry-pass') {
+          p.phase = `补页重试（${evt.count} 页）`;
+        } else if (evt.type === 'chapter-done') {
+          task.doneChapters = Math.max(task.doneChapters, evt.index || 0);
+          p.phase = `已完成：${evt.title || ''}`;
+        } else if (evt.type === 'chapter-error') {
+          task.failedChapters++;
+          p.phase = `失败：${evt.title || ''}`;
+        }
+      }
+      send('download:event', evt);
+    };
+
     try {
       const svc = ensureService();
       await session.ensure();
@@ -177,16 +271,63 @@ function registerIpc() {
           referer: BASE + '/',
         },
         service: svc,
-        hooks: {
-          onEvent: (evt) => send('download:event', evt),
-          isCancelled: () => state.cancel,
-        },
+        hooks: { onEvent, isCancelled: () => state.cancel },
+      });
+      finishTask(res.cancelled ? 'cancelled' : (res.failed > 0 ? 'partial' : 'completed'), {
+        doneChapters: res.done,
+        failedChapters: res.failed,
+        pages: res.pages,
+        skippedFiles: res.skippedFiles,
+        errors: (res.errors || []).map((e) => ({ title: e.title, message: e.message })),
       });
       return res;
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      finishTask('failed', { error: msg, errors: [{ title: task.comicTitle, message: msg }] });
+      throw err;
     } finally {
       state.downloading = false;
       state.cancel = false;
     }
+  }));
+
+  ipcMain.handle('tasks:list', wrap(async () => ({
+    active: state.currentTask ? { task: { ...state.currentTask }, progress: { ...(state.currentTaskProgress || {}) } } : null,
+    history: state.tasks.map((t) => ({ ...t })),
+    downloading: state.downloading,
+  })));
+
+  ipcMain.handle('tasks:clear', wrap(async () => {
+    state.tasks = [];
+    saveTasks();
+    return { cleared: true };
+  }));
+
+  ipcMain.handle('tasks:remove', wrap(async (id) => {
+    state.tasks = state.tasks.filter((t) => t.id !== id);
+    saveTasks();
+    return { removed: true };
+  }));
+
+  ipcMain.handle('library:scan', wrap(async ({ downloadDir } = {}) => {
+    const dir = downloadDir || config.downloadDir;
+    const books = await scanLibrary(dir);
+    return { downloadDir: dir, books };
+  }));
+
+  ipcMain.handle('book:repair', wrap(async ({ bookDir } = {}) => {
+    if (!bookDir) throw new Error('缺少作品目录');
+    const resolved = path.resolve(bookDir);
+    const root = path.resolve(config.downloadDir || '');
+    if (!root || (resolved !== root && !resolved.startsWith(root + path.sep))) {
+      throw new Error('只能补当前下载目录下的作品');
+    }
+    return repairBook({
+      bookDir: resolved,
+      proxy: config.proxy,
+      userAgent: (session && session.userAgent) || DEFAULT_UA,
+      referer: BASE + '/',
+    });
   }));
 
   ipcMain.handle('download:cancel', wrap(async () => {
@@ -260,6 +401,7 @@ if (!gotLock) {
   });
   app.whenReady().then(() => {
     config = loadConfig();
+    state.tasks = loadTasks();
     registerIpc();
     createWindow();
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

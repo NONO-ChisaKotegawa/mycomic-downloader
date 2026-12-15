@@ -151,9 +151,71 @@ async function testExport() {
   console.log('（测试输出目录：' + root + '）');
 }
 
+async function testLibrary() {
+  section('下载管理：作品库扫描与补缺页');
+  const http = require('http');
+  const { scanLibrary, repairBook } = require('../src/library');
+  const root = path.join(os.tmpdir(), 'mycomic-lib-test-' + Date.now());
+  const dlDir = path.join(root, 'library');
+  const title = '管理测试漫画';
+  const bookDir = path.join(dlDir, title);
+  const ch1Dir = path.join(bookDir, '01. 第一话');
+  const ch2Dir = path.join(bookDir, '02. 第二话');
+  fs.mkdirSync(ch1Dir, { recursive: true });
+  fs.mkdirSync(ch2Dir, { recursive: true });
+  const jpg = await sharp({ create: { width: 60, height: 80, channels: 3, background: { r: 200, g: 100, b: 50 } } }).jpeg().toBuffer();
+  fs.writeFileSync(path.join(ch1Dir, '001.jpg'), jpg);
+  fs.writeFileSync(path.join(ch1Dir, '002.jpg'), jpg);
+  fs.writeFileSync(path.join(ch2Dir, '001.jpg'), jpg);
+  // 无关目录 / 损坏记录应被安全跳过
+  fs.mkdirSync(path.join(dlDir, '空目录'), { recursive: true });
+  fs.mkdirSync(path.join(dlDir, '坏数据'), { recursive: true });
+  fs.writeFileSync(path.join(dlDir, '坏数据', 'manga.json'), '{ not json');
+
+  let badHits = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === '/ok.jpg') { res.writeHead(200, { 'Content-Type': 'image/jpeg' }); res.end(jpg); }
+    else { badHits++; res.writeHead(403, { 'Content-Type': 'application/xml' }); res.end('<Error><Code>UserDisable</Code></Error>'); }
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = 'http://127.0.0.1:' + server.address().port;
+
+  const meta = {
+    schema: 1, downloadDir: dlDir, updatedAt: '2026-12-15T10:00:00.000Z',
+    comic: { id: 880001, title, author: '测试作者', authors: ['测试作者'], cover: 'https://biccam.com/comics/880001-x.jpg', tags: ['测试'], url: 'https://mycomic.com/comics/880001' },
+    chapters: [
+      { id: 1, title: '第一话', orderIndex: 1, dir: `${title}/01. 第一话`, pageCount: 2, expectedPages: 2, missingPages: [], images: [{ index: 1, file: '001.jpg', width: 60, height: 80, ext: 'jpg' }, { index: 2, file: '002.jpg', width: 60, height: 80, ext: 'jpg' }], downloadedAt: '2026-12-15T10:00:00.000Z' },
+      { id: 2, title: '第二话', orderIndex: 2, dir: `${title}/02. 第二话`, pageCount: 1, expectedPages: 3, missingPages: [2, 3], missingDetail: [{ page: 2, file: '002.jpg', url: `${base}/ok.jpg`, message: 'HTTP 403' }, { page: 3, file: '003.jpg', url: `${base}/bad.jpg`, message: 'HTTP 403' }], images: [{ index: 1, file: '001.jpg', width: 60, height: 80, ext: 'jpg' }], downloadedAt: '2026-12-15T11:00:00.000Z' },
+    ],
+  };
+  fs.writeFileSync(path.join(bookDir, 'manga.json'), JSON.stringify(meta, null, 2));
+
+  try {
+    const books = await scanLibrary(dlDir);
+    ok('作品库扫描仅返回有效作品', books.length === 1 && books[0].comic.title === title, JSON.stringify(books.map((b) => b.comic.title)));
+    ok('作品库统计章节/页数/缺页', books[0].chapterCount === 2 && books[0].pageCount === 3 && books[0].expectedPages === 5 && books[0].missingPages === 2, JSON.stringify({ c: books[0].chapterCount, p: books[0].pageCount, e: books[0].expectedPages, m: books[0].missingPages }));
+    ok('作品库作者与路径', books[0].comic.author === '测试作者' && books[0].bookDir === bookDir);
+    ok('下载目录不存在时返回空列表', (await scanLibrary(path.join(root, 'no-such-dir'))).length === 0);
+
+    const r = await repairBook({ bookDir, proxy: '', userAgent: 'test' });
+    ok('补缺页：可恢复页写回、持续 403 保留', r.repaired === 1 && r.stillMissing === 1 && r.chaptersFixed === 1, JSON.stringify(r).slice(0, 220));
+    ok('补缺页：新文件落盘', fs.existsSync(path.join(ch2Dir, '002.jpg')) && fs.readFileSync(path.join(ch2Dir, '002.jpg')).length === jpg.length && !fs.existsSync(path.join(ch2Dir, '003.jpg')));
+    ok('补缺页：持续 403 仅尝试有限次数', badHits === 3, 'badHits=' + badHits);
+    const after = JSON.parse(fs.readFileSync(path.join(bookDir, 'manga.json'), 'utf8'));
+    const rec2 = after.chapters.find((c) => c.id === 2);
+    ok('补缺页：manga.json 记录同步更新', rec2.images.map((i) => i.index).join(',') === '1,2' && rec2.pageCount === 2 && rec2.missingPages.join(',') === '3' && rec2.missingDetail.length === 1 && rec2.missingDetail[0].page === 3, JSON.stringify({ idx: rec2.images.map((i) => i.index), pc: rec2.pageCount, mp: rec2.missingPages }));
+    ok('补缺页：第一话记录未受影响', after.chapters.find((c) => c.id === 1).images.length === 2);
+    const books2 = await scanLibrary(dlDir);
+    ok('补缺页后作品库统计更新', books2[0].pageCount === 4 && books2[0].missingPages === 1, JSON.stringify({ p: books2[0].pageCount, m: books2[0].missingPages }));
+  } finally {
+    server.close();
+  }
+}
+
 (async () => {
   await testParsers();
   testTemplate();
   await testExport();
+  await testLibrary();
   console.log('\n' + passed + ' 项通过' + (process.exitCode ? '，存在失败项' : '，全部通过'));
 })().catch((e) => { console.error('TEST ERROR', e); process.exit(1); });

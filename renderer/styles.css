@@ -227,3 +227,55 @@ code { background: #eef1f7; padding: 1px 5px; border-radius: 4px; font-size: 12.
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: #ccd3e1; border-radius: 99px; }
 ::-webkit-scrollbar-thumb:hover { background: #b3bcd0; }
+
+/* ---------- download manager ---------- */
+.nav-badge {
+  margin-left: auto; background: var(--accent); color: #fff; font-size: 10.5px; font-weight: 600;
+  padding: 1px 6px; border-radius: 99px; line-height: 1.5;
+}
+.mgr-active { padding: 14px 16px; margin-bottom: 6px; }
+.mgr-idle-title { font-weight: 600; font-size: 14px; margin-bottom: 4px; }
+.mgr-idle .muted { line-height: 1.6; }
+.mgr-active-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.mgr-active-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.mgr-active-title b { font-size: 15px; }
+.mgr-active-phase { font-size: 13px; color: #3b4760; margin-bottom: 2px; }
+.mgr-active-path { font-size: 11.5px; margin-top: 6px; word-break: break-all; }
+.mgr-active .progress { margin-top: 8px; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 18px 0 10px; flex-wrap: wrap; }
+.section-head h2 { margin: 0; font-size: 16px; font-weight: 700; }
+.section-head .muted { font-weight: 400; font-size: 12.5px; }
+.input.small-input { height: 32px; width: 220px; max-width: 60vw; font-size: 13px; }
+.library-list { display: flex; flex-direction: column; gap: 10px; }
+.library-item { display: flex; gap: 14px; padding: 12px 14px; align-items: flex-start; }
+.lib-cover { flex: 0 0 68px; width: 68px; height: 92px; border-radius: 6px; background: #e9edf5; overflow: hidden; display: flex; align-items: center; justify-content: center; color: #a4adc0; font-size: 24px; }
+.lib-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.lib-main { flex: 1; min-width: 0; }
+.lib-title { font-size: 14.5px; font-weight: 700; line-height: 1.45; word-break: break-word; }
+.lib-meta { font-size: 12.5px; color: var(--muted); margin: 3px 0 4px; line-height: 1.7; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.lib-meta b { color: #37425a; }
+.lib-path { font-size: 11.5px; color: #8a94a8; word-break: break-all; line-height: 1.5; }
+.lib-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.badge.warn { background: #fdf1dd; color: #b5720d; }
+.badge.muted-badge { background: #eef1f6; color: #6b7689; }
+.empty-box { background: var(--panel); border: 1px dashed #d5dbe9; border-radius: 10px; padding: 22px 16px; text-align: center; color: #5b667c; font-size: 13px; line-height: 1.7; }
+.task-list { display: flex; flex-direction: column; gap: 6px; padding-bottom: 20px; }
+.task-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; }
+.task-main { flex: 1; min-width: 0; }
+.task-title { font-size: 13.5px; font-weight: 600; line-height: 1.5; word-break: break-word; }
+.task-meta { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.6; word-break: break-word; }
+.task-status { font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px; margin-left: 4px; white-space: nowrap; }
+.task-status.done { background: #e7f6ee; color: var(--ok); }
+.task-status.downloading { background: #eaf1ff; color: var(--blue); }
+.task-status.warn { background: #fdf1dd; color: #a96808; }
+.task-status.error { background: #fdecea; color: var(--err); }
+.task-status.muted { background: #eef1f6; color: #6b7689; }
+
+/* ---------- modal ---------- */
+.modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, .45); display: flex; align-items: center; justify-content: center; z-index: 200; padding: 24px; }
+.modal-backdrop[hidden] { display: none !important; }
+.modal { width: 520px; max-width: 100%; max-height: 90vh; overflow: auto; padding: 18px 20px 20px; box-shadow: 0 18px 50px rgba(15, 23, 42, .28); }
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.modal-head h3 { margin: 0; font-size: 16px; line-height: 1.45; word-break: break-word; }
+.modal-sub { margin-bottom: 12px; line-height: 1.6; }
+.modal .log { max-height: 120px; }

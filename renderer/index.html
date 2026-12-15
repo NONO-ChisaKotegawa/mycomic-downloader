@@ -19,6 +19,7 @@
     <nav class="nav">
       <button class="nav-btn active" data-nav="rank"><span class="nav-ico">🏆</span>排行榜</button>
       <button class="nav-btn" data-nav="search"><span class="nav-ico">🔍</span>搜索漫画</button>
+      <button class="nav-btn" data-nav="manager"><span class="nav-ico">📥</span>下载管理<span class="nav-badge" id="navMgrBadge" style="display:none">下载中</span></button>
       <button class="nav-btn" data-nav="settings"><span class="nav-ico">⚙️</span>设置</button>
     </nav>
     <div class="side-foot">
@@ -69,6 +70,31 @@
         <span id="pageInfo"></span>
         <button id="pageNext" class="btn">下一页</button>
       </div>
+    </section>
+
+    <!-- 下载管理 -->
+    <section class="view" id="view-manager">
+      <div class="view-head">
+        <h1>下载管理</h1>
+        <div class="head-actions">
+          <span class="muted" id="managerDirLabel" title=""></span>
+          <button id="managerRefresh" class="btn">刷新</button>
+        </div>
+      </div>
+
+      <div class="card mgr-active" id="managerActive"></div>
+
+      <div class="section-head">
+        <h2>已下载作品 <span class="muted" id="libraryCount"></span></h2>
+        <input id="libraryFilter" class="input small-input" placeholder="筛选作品名 / 作者" spellcheck="false">
+      </div>
+      <div id="libraryList" class="library-list"></div>
+
+      <div class="section-head">
+        <h2>下载记录</h2>
+        <button id="clearTasks" class="btn small">清空记录</button>
+      </div>
+      <div id="taskList" class="task-list"></div>
     </section>
 
     <!-- 设置 -->
@@ -213,6 +239,30 @@
   </main>
 </div>
 <div id="toast" class="toast"></div>
+
+<!-- 下载管理：导出对话框 -->
+<div class="modal-backdrop" id="exportModal" hidden>
+  <div class="modal card" role="dialog" aria-modal="true" aria-labelledby="mExpTitle">
+    <div class="modal-head">
+      <h3 id="mExpTitle">导出</h3>
+      <button id="mExpClose" class="btn ghost small" title="关闭">✕</button>
+    </div>
+    <div id="mExpSub" class="muted modal-sub"></div>
+    <label class="check"><input type="checkbox" id="mFmtEpub" checked> <span><b>EPUB</b>（整本合一，含完整目录）</span></label>
+    <label class="check"><input type="checkbox" id="mFmtCbz"> <span><b>CBZ</b>（每章打包为一个 .cbz，含 ComicInfo）</span></label>
+    <label class="check"><input type="checkbox" id="mFmtPdf"> <span><b>PDF</b>（整本合一）</span></label>
+    <label class="field">导出目录
+      <div class="row"><input id="mExpDir" class="input"><button id="mExpDirBtn" class="btn small">选择</button></div>
+    </label>
+    <button id="mExpStart" class="btn primary block">开始导出</button>
+    <div class="progress" id="mExpProgressBox" style="display:none">
+      <div class="bar"><i id="mExpBar"></i></div>
+      <div class="ptext" id="mExpText"></div>
+    </div>
+    <pre id="mExpLog" class="log"></pre>
+    <div id="mExpResults" class="exp-results"></div>
+  </div>
+</div>
 <script src="app.js"></script>
 </body>
 </html>

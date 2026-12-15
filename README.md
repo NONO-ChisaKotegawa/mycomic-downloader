@@ -14,6 +14,7 @@
   - 章节目录模板与图片名称模板可自由组合层级、顺序和补零，实时路径预览。
 - **稳定下载**：并发 2/3/4/6/8 页可选；断点续传；失败重试；第二轮自动「補頁」；缺页不阻塞整章；取消任务。
 - **导出**：一次可多选导出 **EPUB**（整本合一，带完整目录）、**CBZ**（每章一个，含 ComicInfo.xml）、**PDF**（整本合一）。
+- **下载管理**：独立的「下载管理」页面，实时显示当前任务进度并可取消；扫描已下载作品库（封面、章节/页数、缺页数），支持筛选、打开目录、查看详情、导出弹窗、一键「补缺页」；保留最近 30 条下载记录（可单条删除或清空，不删除磁盘文件）。
 
 ## 下载安装
 
@@ -90,6 +91,18 @@
 
 说明：缺失页在三种格式中都会被跳过，后续页面顺序不变；重复导出会覆盖同名文件。
 
+### 5. 下载管理
+
+左侧导航点击「📥 下载管理」进入，页面分三块：
+
+| 区块 | 功能 |
+|---|---|
+| **当前任务** | 下载进行时显示作品名、已完成章节 / 总章节、当前阶段（第几章、第几页、补页重试等）、进度条与输出目录，并提供「取消下载」按钮；没有任务时显示提示。下载期间可切换到其他页面浏览，左侧「下载管理」旁会显示「下载中」角标。 |
+| **已下载作品** | 启动或刷新时扫描当前下载目录下含 `manga.json` 且有已下载章节的作品，显示封面（按需加载并缓存）、标题、作者、已下载章节数、已下载页数 / 预期页数、是否缺页与更新时间；支持按作品名或作者筛选。每部作品可执行：**打开目录**、**查看详情**（跳回作品详情页）、**导出…**（弹窗内多选 EPUB/CBZ/PDF、选择导出目录并查看逐格式进度与结果、打开输出位置）、**补缺页**（仅缺页时出现，只重新下载缺失页并更新 `manga.json`）。 |
+| **下载记录** | 展示最近 30 条任务摘要：状态（已完成 / 部分失败 / 失败 / 已取消）、起止时间、完成章节数、本次下载页数、跳过页数与错误信息；可打开对应作品目录、删除单条记录或清空全部记录。记录保存在用户数据目录 `download-tasks.json`，删除记录不影响磁盘上的作品文件。 |
+
+说明：下载管理中的「补缺页」与详情页重复下载使用相同的两轮重试逻辑；图床持续返回 `403 UserDisable` 的页面不会被写盘，仍保留在缺页统计中。同一时间只运行一个下载任务，导出进行中需等待完成后再关闭导出弹窗。
+
 ## 常见问题：为什么有页面显示「HTTP 403 (UserDisable)」？
 
 日志里的 `HTTP 403 (UserDisable)` 来自图片 CDN（`biccam.com`），不是 Cloudflare 验证失败，也不是整章下载失败。按实测可分为两类：
@@ -110,7 +123,7 @@
 ```bash
 npm ci                 # 安装依赖（含 Electron、electron-builder、sharp 等）
 npm start              # 开发模式启动；受限终端/虚拟机可加参数：npx electron . --no-sandbox --disable-gpu
-npm test               # 运行 49 项自动化测试
+npm test               # 运行 59 项自动化测试
 npm run dist           # 生成 NSIS 安装包到 release/MyComic-Downloader-<版本>-Setup.exe
 npm run dist:dir       # 仅生成未压缩目录 release/win-unpacked/
 npm run icon           # 由 build/icon.svg 重新生成 build/icon.png 与 build/icon.ico
@@ -125,9 +138,9 @@ npm run icon           # 由 build/icon.svg 重新生成 build/icon.png 与 buil
 
 ```
 mycomic-downloader/
-├─ main.js                    Electron 主进程：窗口、IPC、任务调度、会话与图片缓存
+├─ main.js                    Electron 主进程：窗口、IPC、任务记录、下载/导出调度、会话与图片缓存
 ├─ preload.js                 contextBridge 安全 API
-├─ renderer/                  界面（原生 HTML/CSS/JS）
+├─ renderer/                  界面（原生 HTML/CSS/JS），含排行榜/搜索/详情/下载管理/设置五个视图
 │  ├─ index.html  styles.css  app.js
 ├─ src/
 │  ├─ browser/session.js      本机 Chrome/Edge 持久化启动、Cloudflare/Turnstile 处理、取渲染后 HTML
@@ -135,6 +148,7 @@ mycomic-downloader/
 │  ├─ service.js              URL 识别与高层抓取 API
 │  ├─ template.js             目录/文件名模板渲染与安全化、预览
 │  ├─ downloader.js           带代理/Referer 的图片下载、两轮重试、断点续传、manga.json
+│  ├─ library.js              已下载作品库扫描（scanLibrary）与缺页修复（repairBook）
 │  └─ exporter/               book.js / epub.js / cbz.js / pdf.js / index.js
 ├─ build/                     图标源文件 icon.svg 与生成的 icon.png / icon.ico
 ├─ scripts/make-icon.js       图标生成脚本
@@ -149,15 +163,17 @@ mycomic-downloader/
 
 ## 测试与验证记录
 
-- `npm test`：**49 项全部通过**（使用真实抓取的页面样本 + 合成的测试小书）：
+- `npm test`：**59 项全部通过**（使用真实抓取的页面样本 + 合成的测试小书 + 下载管理测试）：
   - 排行 50 条、列表 30 条/最多 1845 页、搜索 11 条；详情元数据与分组 17 章（含 1 章「暫缺」不可下载）；章节 28 页及上一话导航；
   - 模板补零、非法字符替换、路径穿越清理、自定义目录顺序与预览；
-  - 合成小书导出 EPUB/CBZ/PDF：`mimetype` 首位、OPF 元数据、章节与页级目录顺序、书脊顺序、封面、ComicInfo、PDF 页数与尺寸、缺页容错。
+  - 合成小书导出 EPUB/CBZ/PDF：`mimetype` 首位、OPF 元数据、章节与页级目录顺序、书脊顺序、封面、ComicInfo、PDF 页数与尺寸、缺页容错；
+  - 下载管理（本地模拟图床）：作品库只扫描有效且有章节的作品（跳过空目录、损坏的 `manga.json` 与 0 章占位记录），统计章节/页数/缺页正确；补缺页能将可恢复页写回磁盘并同步 `manga.json`，持续 403 的页面仅尝试 3 次后保留在缺页统计中。
 - 真实站点端到端（开发版与安装版均验证）：
   - 搜索「海賊王」11 条并加载封面；《ONE PIECE航海王》解析 603 章（單話 473 / 單行本 110 / 番外篇 20）；
   - 《A PRESTO破碎的記憶》共 17 章、可下载 16 章（第010回暫缺被禁用）；手动将第16回移到第15回之前并设置模板 `{comic}/{chapterIndex:2}. {chapter}` 后，生成 `01. 第16回/` 与 `02. 第15回/`，第16回 27/28 页（站点第 19 页固定 403 UserDisable）、第15回 26/26 页，共 53 页；
   - 导出并校验：EPUB（2 章、53 页、目录顺序与手动顺序一致、`nav.xhtml` 与 `toc.ncx` 含章节及页级条目、XML 良构、引用零缺失）、2 个 CBZ（27 页 / 26 页 + ComicInfo.xml）、PDF 53 页；
   - 本地模拟图床验证第二轮補頁：某页前 4 次返回 403、之后返回 200，程序在第二轮自动恢复该页；持续 403 的页面仅记为缺页。
+- 下载管理界面端到端（真实站点 + Electron 开发版）：空状态提示正确；开始下载后切换到「下载管理」能看到实时章节/页码阶段、进度条与取消按钮，导航出现「下载中」角标；完成后作品库显示封面、章节/页数统计，筛选与清空筛选正常；导出弹窗多选 EPUB/CBZ/PDF 全部成功并可打开输出位置；补缺页对仍被禁用的页面恢复按钮并提示原因；下载记录可单条删除，清空按钮在无记录时禁用。
 - 安装包验证（`MyComic-Downloader-1.0.0-Setup.exe`）：
   - NSIS 静默安装到自定义目录成功，生成桌面与开始菜单快捷方式「MyComic 下載器」、卸载程序并写入 HKCU 卸载项；
   - 安装后的 exe 文件属性：ProductName / FileDescription「MyComic Downloader」、版本 1.0.0.0、Company「MyComic Downloader contributors」；
