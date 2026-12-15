@@ -213,9 +213,24 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
       let chapterPagesDone = 0;
       let chapterSkipped = 0;
 
+      const fetchPageTo = async (plan, retries) => {
+        const r = await fetchImageWithRetry(plan.page.url, {
+          proxy, timeoutMs: 45000,
+          headers: { 'User-Agent': userAgent, Referer: referer },
+        }, { retries, isCancelled });
+        const tmp = plan.abs + '.part';
+        await fsp.writeFile(tmp, r.buffer);
+        await fsp.rename(tmp, plan.abs);
+        return { index: plan.page.index, file: plan.fileName, width: plan.page.width || 0, height: plan.page.height || 0, ext: plan.page.ext };
+      };
+      const emitPageError = (plan, e) => {
+        const msg = e && e.message ? e.message : String(e);
+        pageErrors.push({ page: plan.page.index, file: plan.fileName, url: plan.page.url, message: msg, pos: plan.pos });
+        emit({ type: 'page-error', chapterId: ch.id, title: ch.title, index: orderIndex, page: plan.page.index, message: msg });
+      };
+
       await mapPool(pagePlans, concurrency, async (plan) => {
         if (isCancelled()) { const e = new Error('已取消'); e.cancelled = true; throw e; }
-        const rec = { index: plan.page.index, file: plan.fileName, width: plan.page.width || 0, height: plan.page.height || 0, ext: plan.page.ext };
         try {
           let ok = false;
           try {
@@ -224,24 +239,15 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
               ok = true; chapterSkipped++; summary.skippedFiles++;
             }
           } catch (e) { /* ignore */ }
-          if (!ok) {
-            const r = await fetchImageWithRetry(plan.page.url, {
-              proxy, timeoutMs: 45000,
-              headers: { 'User-Agent': userAgent, Referer: referer },
-            }, { retries: 3, isCancelled });
-            const tmp = plan.abs + '.part';
-            await fsp.writeFile(tmp, r.buffer);
-            await fsp.rename(tmp, plan.abs);
-          }
-          pageRecords[plan.pos] = rec;
+          pageRecords[plan.pos] = ok
+            ? { index: plan.page.index, file: plan.fileName, width: plan.page.width || 0, height: plan.page.height || 0, ext: plan.page.ext }
+            : await fetchPageTo(plan, 3);
           chapterPagesDone++;
           summary.pages++;
           emit({ type: 'page', chapterId: ch.id, title: ch.title, index: orderIndex, done: chapterPagesDone, total: pagePlans.length, skipped: chapterSkipped });
         } catch (e) {
           if (e && e.cancelled) throw e;
-          const msg = e && e.message ? e.message : String(e);
-          pageErrors.push({ page: plan.page.index, file: plan.fileName, url: plan.page.url, message: msg, pos: plan.pos });
-          emit({ type: 'page-error', chapterId: ch.id, title: ch.title, index: orderIndex, page: plan.page.index, message: msg });
+          emitPageError(plan, e);
         }
       });
 
@@ -254,14 +260,7 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
           if (isCancelled()) { const e = new Error('已取消'); e.cancelled = true; throw e; }
           const plan = pagePlans[fail.pos];
           try {
-            const r = await fetchImageWithRetry(plan.page.url, {
-              proxy, timeoutMs: 45000,
-              headers: { 'User-Agent': userAgent, Referer: referer },
-            }, { retries: 2, isCancelled });
-            const tmp = plan.abs + '.part';
-            await fsp.writeFile(tmp, r.buffer);
-            await fsp.rename(tmp, plan.abs);
-            pageRecords[plan.pos] = { index: plan.page.index, file: plan.fileName, width: plan.page.width || 0, height: plan.page.height || 0, ext: plan.page.ext };
+            pageRecords[plan.pos] = await fetchPageTo(plan, 2);
             chapterPagesDone++;
             summary.pages++;
             emit({ type: 'page', chapterId: ch.id, title: ch.title, index: orderIndex, done: chapterPagesDone, total: pagePlans.length, skipped: chapterSkipped });
@@ -269,9 +268,7 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
             await sleep(300);
           } catch (e2) {
             if (e2 && e2.cancelled) throw e2;
-            const msg2 = e2 && e2.message ? e2.message : String(e2);
-            pageErrors.push({ page: plan.page.index, file: plan.fileName, url: plan.page.url, message: msg2, pos: plan.pos });
-            emit({ type: 'page-error', chapterId: ch.id, title: ch.title, index: orderIndex, page: plan.page.index, message: msg2 });
+            emitPageError(plan, e2);
           }
         }
       }
@@ -318,5 +315,5 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
 }
 
 module.exports = {
-  downloadComic, httpGetBuffer, fetchImageWithRetry, comicMeta, bookDirFor, readMeta, writeMetaAtomic, DEFAULT_UA,
+  downloadComic, fetchImageWithRetry, bookDirFor, readMeta, writeMetaAtomic, DEFAULT_UA,
 };

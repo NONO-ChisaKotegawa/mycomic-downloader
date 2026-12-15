@@ -1,5 +1,4 @@
 'use strict';
-const assert = require('assert');
 const fs = require('fs');
 const fsp = fs.promises;
 const os = require('os');

@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('api', {
   resolveTarget: (input) => invoke('resolve:target', input),
   comicDetail: (id) => invoke('comic:detail', id),
   chapterInfo: (id) => invoke('chapter:info', id),
+  previewPaths: (payload) => invoke('template:preview', payload),
   chooseDir: (opts) => invoke('dialog:chooseDir', opts),
   bookStatus: (opts) => invoke('book:status', opts),
   downloadStart: (payload) => invoke('download:start', payload),

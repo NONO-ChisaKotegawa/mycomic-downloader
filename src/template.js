@@ -36,10 +36,10 @@ function renderTemplate(tpl, vars) {
 
 /** Render a chapter directory template into safe relative path segments. */
 function renderChapterDir(tpl, vars) {
-  const rendered = renderTemplate(tpl, vars);
-  const rawSegs = rendered.split(/[\\/]+/).map((s) => renderTemplate(s, vars).trim())
+  const segs = renderTemplate(tpl, vars).split(/[\\/]+/).map((s) => s.trim())
+    .filter((s) => s && s !== '.' && s !== '..')
+    .map((s) => sanitizeSegment(s))
     .filter((s) => s && s !== '.' && s !== '..');
-  const segs = rawSegs.map((s) => sanitizeSegment(s)).filter((s) => s && s !== '.' && s !== '..');
   if (!segs.length) throw new Error('章節目錄模板渲染後為空，請檢查模板設定');
   return segs.join('/');
 }
@@ -47,16 +47,14 @@ function renderChapterDir(tpl, vars) {
 /** Render a page file name (without directory). Returns "001.jpg" style names. */
 function renderImageName(tpl, vars, ext) {
   const e = String(ext || vars.ext || 'jpg').toLowerCase().replace(/^\./, '');
-  let rendered = renderTemplate(tpl, vars);
-  if (/\{ext(?::\d+)?\}/.test(tpl)) {
-    rendered = renderTemplate(tpl, { ...vars, ext: e });
-  } else {
+  const source = String(tpl == null ? '' : tpl);
+  let rendered = renderTemplate(source, { ...vars, ext: e });
+  if (!/\{ext(?::\d+)?\}/.test(source)) {
     // append extension if the template does not already end with it
     rendered = rendered.replace(/\.$/, '');
     if (!rendered.toLowerCase().endsWith('.' + e)) rendered = rendered + '.' + e;
   }
-  const seg = sanitizeSegment(rendered);
-  return seg;
+  return sanitizeSegment(rendered);
 }
 
 function safeName(name) {

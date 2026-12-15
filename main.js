@@ -112,11 +112,7 @@ function wrap(handler) {
 function registerIpc() {
   ipcMain.handle('config:get', wrap(async () => ({
     ...config,
-    defaultConfig: defaultConfig(),
     detectedBrowser: findBrowser(config.browserPath) || '',
-    userDataDir,
-    profileDir: path.join(userDataDir, 'browser-profile'),
-    defaults: { chapterDirTpl: T.DEFAULT_CHAPTER_DIR_TPL, imageNameTpl: T.DEFAULT_IMAGE_NAME_TPL },
   })));
 
   ipcMain.handle('config:set', wrap(async (patch) => {
@@ -131,7 +127,7 @@ function registerIpc() {
     if (!config.imageNameTpl) config.imageNameTpl = T.DEFAULT_IMAGE_NAME_TPL;
     saveConfig();
     if (prev.proxy !== config.proxy || prev.browserPath !== config.browserPath) {
-      ensureService(); // rebuild session with new settings (lazy launch)
+      ensureService(true); // rebuild session with new settings (lazy launch)
       pushLog(`[設定] 代理／瀏覽器已變更，工作階段將於下次操作時重新啟動`);
     }
     return config;
@@ -155,6 +151,7 @@ function registerIpc() {
   ipcMain.handle('resolve:target', wrap(async (input) => ensureService().resolve(input)));
   ipcMain.handle('comic:detail', wrap(async (id) => ensureService().detail(id)));
   ipcMain.handle('chapter:info', wrap(async (id) => ensureService().chapter(id)));
+  ipcMain.handle('template:preview', wrap(async (payload) => T.previewPaths(payload || {})));
 
   ipcMain.handle('dialog:chooseDir', wrap(async ({ title, defaultPath } = {}) => {
     const r = await dialog.showOpenDialog(mainWindow, {
@@ -171,16 +168,14 @@ function registerIpc() {
     const bookDir = bookDirFor(baseDir, { title: comicTitle });
     const meta = readMeta(bookDir);
     if (!meta || !meta.comic) return { exists: false, bookDir };
-    const chapters = (meta.chapters || []).slice().sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0)).map((c) => ({
-      id: c.id, title: c.title, orderIndex: c.orderIndex, pageCount: c.pageCount || (c.images || []).length,
-      missingPages: c.missingPages || [], dir: c.dir,
-    }));
-    return {
-      exists: chapters.length > 0, bookDir,
-      chapters,
-      totalPages: chapters.reduce((s, c) => s + c.pageCount, 0),
-      missingTotal: chapters.reduce((s, c) => s + c.missingPages.length, 0),
-    };
+    const chapters = meta.chapters || [];
+    let totalPages = 0;
+    let missingTotal = 0;
+    for (const c of chapters) {
+      totalPages += c.pageCount || (c.images || []).length;
+      missingTotal += (c.missingPages || []).length;
+    }
+    return { exists: chapters.length > 0, bookDir, chapterCount: chapters.length, totalPages, missingTotal };
   }));
 
   ipcMain.handle('download:start', wrap(async ({ comic, chapters, options } = {}) => {
@@ -406,9 +401,6 @@ if (!gotLock) {
     createWindow();
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
-  app.on('window-all-closed', () => {
-    if (session) session.close().catch(() => {});
-    app.quit();
-  });
+  app.on('window-all-closed', () => { app.quit(); });
   app.on('before-quit', () => { if (session) session.close().catch(() => {}); });
 }

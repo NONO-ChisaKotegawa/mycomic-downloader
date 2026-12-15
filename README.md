@@ -18,7 +18,7 @@
 
 ## 下载安装
 
-- 从本仓库的 **Releases** 下载 `MyComic-Downloader-1.0.0-Setup.exe`（若尚未发布 Release，可克隆后按下方「从源码运行与构建」执行 `npm run dist` 生成到 `release/`）。
+- 从本仓库的 **Releases** 下载 `MyComic-Downloader-1.1.0-Setup.exe`（若尚未发布 Release，可克隆后按下方「从源码运行与构建」执行 `npm run dist` 生成到 `release/`）。
 - 安装包由 electron-builder 生成（NSIS，x64）：支持自选安装目录、创建桌面与开始菜单快捷方式、自带卸载程序；按当前用户安装，默认不要求管理员权限。
 - 安装包未做代码签名，Windows SmartScreen 可能提示「已保护你的电脑」，选择「更多信息 → 仍要运行」即可。
 - 要求：Windows 10/11 x64；本机已安装 **Google Chrome** 或 **Microsoft Edge**；如需代理请准备可用的 HTTP 代理地址。
@@ -131,7 +131,7 @@ npm run icon           # 由 build/icon.svg 重新生成 build/icon.png 与 buil
 
 - 国内网络构建时可先设置镜像与代理，例如：`ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`、`ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/`，并配置 `HTTPS_PROXY`。
 - 构建脚本已显式带 `--publish never`：electron-builder 26 在 CI 中检测到标签构建时会自动尝试发布到 GitHub Release，缺少 `GH_TOKEN` 就会以 `GitHub Personal Access Token is not set` 报错；关闭自动发布后，由工作流里的 `softprops/action-gh-release` 使用 `GITHUB_TOKEN` 上传安装包。
-- 应用图标与打包配置位于 `build/` 与 `electron-builder.yml`；本机实测生成 `MyComic-Downloader-1.0.0-Setup.exe` 约 128 MB。
+- 应用图标与打包配置位于 `build/` 与 `electron-builder.yml`；本机实测生成 `MyComic-Downloader-1.1.0-Setup.exe` 约 134 MB。
 - 用户数据默认位置：`%APPDATA%\MyComic Downloader\`（`config.json` 与 `browser-profile/`）；可用环境变量 `MYCOMIC_USER_DATA` 指向其他目录。卸载默认保留该目录。
 
 ## 项目结构
@@ -174,11 +174,18 @@ mycomic-downloader/
   - 导出并校验：EPUB（2 章、53 页、目录顺序与手动顺序一致、`nav.xhtml` 与 `toc.ncx` 含章节及页级条目、XML 良构、引用零缺失）、2 个 CBZ（27 页 / 26 页 + ComicInfo.xml）、PDF 53 页；
   - 本地模拟图床验证第二轮補頁：某页前 4 次返回 403、之后返回 200，程序在第二轮自动恢复该页；持续 403 的页面仅记为缺页。
 - 下载管理界面端到端（真实站点 + Electron 开发版）：空状态提示正确；开始下载后切换到「下载管理」能看到实时章节/页码阶段、进度条与取消按钮，导航出现「下载中」角标；完成后作品库显示封面、章节/页数统计，筛选与清空筛选正常；导出弹窗多选 EPUB/CBZ/PDF 全部成功并可打开输出位置；补缺页对仍被禁用的页面恢复按钮并提示原因；下载记录可单条删除，清空按钮在无记录时禁用。
-- 安装包验证（`MyComic-Downloader-1.0.0-Setup.exe`）：
+- 1.1.0 精簡回歸（Electron 開發版 + 合成作品）：初始配置代理為空時於設定頁改為代理後直接測試連線成功（確認工作階段即時重建）；詳情頁目錄預覽改由主程式模板引擎計算、路徑正確；詳情頁與下載管理彈窗匯出 EPUB/CBZ/PDF 結果清單與日誌均正常；`npm test` 59 項通過。
+
+- 安装包验证（`MyComic-Downloader-1.0.0-Setup.exe` 与 `1.1.0` 版）：
   - NSIS 静默安装到自定义目录成功，生成桌面与开始菜单快捷方式「MyComic 下載器」、卸载程序并写入 HKCU 卸载项；
-  - 安装后的 exe 文件属性：ProductName / FileDescription「MyComic Downloader」、版本 1.0.0.0、Company「MyComic Downloader contributors」；
+  - 安装后的 exe 文件属性：ProductName / FileDescription「MyComic Downloader」、Company「MyComic Downloader contributors」；1.1.0 版为 ProductVersion 1.1.0.0 / FileVersion 1.1.0，安装包 133,862,193 字节（SHA-256 `05badad866d9368c1980dd990db80b954137fa2e75baa252fc43b63175064734`）；
   - 启动已安装程序连接真实站点：排行榜 50 条、详情解析、三种格式导出（EPUB 53 页、CBZ 两份、PDF 53 页）均成功；
   - 运行卸载程序后安装目录、快捷方式与卸载注册项均已清除。
+
+## 更新記錄
+
+- **1.1.0**：新增「下載管理」頁面（即時下載進度與取消、已下載作品庫、匯出彈窗、補缺頁、最近 30 條下載記錄）；修正設定頁修改代理／瀏覽器路徑後需重啟才生效的問題；精簡模板預覽、匯出流程與下載器重試程式碼（目錄預覽改由主程式模板引擎統一計算）。
+- **1.0.0**：首個版本，支援排行榜／搜尋／連結解析、作品詳情與章節抓取、自訂目錄順序與範本、EPUB/CBZ/PDF 匯出。
 
 ## 上传到 GitHub
 
@@ -190,7 +197,7 @@ git push -u origin main
 ```
 
 - 仓库内仅包含源码、图标、测试样本与配置；`node_modules/`、`release/` 等体积大或本地产物已被 `.gitignore` 排除。若在网页端上传，请勿把 `node_modules/` 一起拖入。
-- 发布安装包：把 `MyComic-Downloader-1.0.0-Setup.exe` 作为 GitHub Release 的附件上传（不要提交进仓库）。推送 `v1.0.0` 标签（如 `git tag v1.0.0 && git push origin v1.0.0`）或手动运行 `Build` 工作流时，GitHub Actions 会运行测试、构建安装包并上传为 Artifact；打标签时还会自动附加到对应 Release。
+- 发布安装包：把 `MyComic-Downloader-1.1.0-Setup.exe` 作为 GitHub Release 的附件上传（不要提交进仓库）。推送 `v1.1.0` 标签（如 `git tag v1.1.0 && git push origin v1.1.0`）或手动运行 `Build` 工作流时，GitHub Actions 会运行测试、构建安装包并上传为 Artifact；打标签时还会自动附加到对应 Release。
 - CI 工作流（`.github/workflows/build.yml`）按 GitHub 托管 Windows 运行器编写。首次在标签 `v1.0.0` 上运行时，`Build installer` 任务因 electron-builder 在 CI 标签构建中自动发布、缺少 `GH_TOKEN` 而失败（`GitHub Personal Access Token is not set`）；已在构建脚本加入 `--publish never` 并在本地模拟同样的 CI 环境（GitHub 远程、`CI=true`、`GITHUB_REF=refs/tags/v1.0.0`）复测构建成功，随后在真实 GitHub 运行器上以 `workflow_dispatch` 手动触发验证：`Test (Windows)` 与 `Build installer` 均通过并产出安装包工件。工作流使用的 Action 已全部升级到 `node24` 运行时版本：`actions/checkout@v7.0.1`、`actions/setup-node@v7.2.0`、`actions/upload-artifact@v7.0.2`、`softprops/action-gh-release@v3.0.6`。
 
 ## 已知限制与声明

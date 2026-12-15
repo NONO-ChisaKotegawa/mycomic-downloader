@@ -54,11 +54,7 @@ function parseComicList(html) {
     const m = String($(a).attr('href') || '').match(/[?&]page=(\d+)/);
     if (m) maxPage = Math.max(maxPage, Number(m[1]));
   });
-  const total = (() => {
-    const m = norm($('body').text()).match(/共\s*(\d+)\s*(?:筆|部|本|個)/);
-    return m ? Number(m[1]) : null;
-  })();
-  return { items, maxPage, total };
+  return { items, maxPage };
 }
 
 /** Parse /rank?... table. */

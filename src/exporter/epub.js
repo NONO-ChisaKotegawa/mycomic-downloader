@@ -5,25 +5,9 @@ const path = require('path');
 const crypto = require('crypto');
 const JSZip = require('jszip');
 const { fetchCover, probeImage, toJpeg } = require('./book');
+const { escXml: esc, pad, mediaType } = require('./xml');
 
 const MAX_PAGE_LINKS = 2500; // beyond this, TOC lists chapters only (keeps nav usable)
-
-function esc(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
-}
-function pad(n, w = 3) { return String(n).padStart(w, '0'); }
-function mediaType(ext) {
-  switch (ext) {
-    case 'jpg': case 'jpeg': return 'image/jpeg';
-    case 'png': return 'image/png';
-    case 'gif': return 'image/gif';
-    case 'webp': return 'image/webp';
-    case 'svg': return 'image/svg+xml';
-    default: return 'image/jpeg';
-  }
-}
 function uuidFrom(seed) {
   const h = crypto.createHash('md5').update(String(seed)).digest('hex');
   return `urn:uuid:${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
@@ -81,7 +65,6 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
   let cover = await fetchCover(book, { proxy: opts.proxy, userAgent: opts.userAgent });
   const manifest = [];
   const spine = [];
-  const images = []; // {id, href, mediaType}
   let coverHref = '';
   if (cover) {
     const coverFile = `images/cover.${cover.ext}`;
@@ -123,7 +106,6 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
       const pageHref = `text/${base}.xhtml`;
       zip.file('OEBPS/' + imgHref, buf, { binary: true });
       manifest.push(`<item id="img-${base}" href="${imgHref}" media-type="${mediaType(ext)}"/>`);
-      images.push({ id: `img-${base}`, href: imgHref });
       zip.file('OEBPS/' + pageHref, pageXhtml({
         title: `${comic.title} ${ch.title} 第${pno}頁`,
         imgHref: '../' + imgHref, width: w, height: h,
@@ -261,4 +243,4 @@ ${spine.join('\n')}
   return { path: outPath, size: fs.statSync(outPath).size, pageCount: totalPages, chapterCount: chapters.length, hasCover: !!cover };
 }
 
-module.exports = { buildEpub, esc, pad, uuidFrom };
+module.exports = { buildEpub };

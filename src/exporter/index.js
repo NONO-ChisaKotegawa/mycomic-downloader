@@ -72,8 +72,4 @@ async function exportBook({ bookDir, formats = ['epub'], exportDir, proxy = '', 
   return { outDir, results, errors, chapters: book.chapters.length };
 }
 
-function bookDirFrom(downloadDir, comicTitle) {
-  return path.join(downloadDir, T.safeName(comicTitle));
-}
-
-module.exports = { exportBook, bookDirFrom, loadBook };
+module.exports = { exportBook };

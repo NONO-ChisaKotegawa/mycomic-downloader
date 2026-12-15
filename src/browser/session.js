@@ -20,8 +20,6 @@ function candidateBrowsers() {
       path.join(pf, 'Microsoft/Edge/Application/msedge.exe'),
       path.join(pf86, 'Microsoft/Edge/Application/msedge.exe'),
       path.join(local, 'Microsoft/Edge/Application/msedge.exe'),
-      'C:/Program Files/Google/Chrome/Application/chrome.exe',
-      'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     );
   } else if (process.platform === 'darwin') {
     list.push(
@@ -60,10 +58,6 @@ class BrowserSession {
     this.launching = null;
     this.queue = Promise.resolve();
     this.userAgent = '';
-  }
-
-  status() {
-    return { running: !!this.ctx, browser: this.executablePath || '', proxy: this.proxy };
   }
 
   async ensure() {
@@ -203,10 +197,6 @@ class BrowserSession {
     const p = this.queue.then(task, task);
     this.queue = p.then(() => {}, () => {});
     return p;
-  }
-
-  async cookies() {
-    try { return this.ctx ? await this.ctx.cookies() : []; } catch (e) { return []; }
   }
 
   async close() {

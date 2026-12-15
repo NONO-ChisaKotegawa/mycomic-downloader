@@ -3,8 +3,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const { PDFDocument } = require('pdf-lib');
-const sharp = require('sharp');
-const T = require('../template');
+const { toJpeg } = require('./book');
 
 /**
  * Build a single PDF containing all downloaded chapters/pages in custom order.
@@ -36,7 +35,7 @@ async function buildPdf({ book, outPath, opts = {} }) {
       } else if (ext === 'png') {
         embedded = await pdf.embedPng(buf);
       } else {
-        buf = await sharp(buf).jpeg({ quality: 92 }).toBuffer();
+        buf = await toJpeg(buf);
         embedded = await pdf.embedJpg(buf);
       }
       let w = Number(img.width) || embedded.width;

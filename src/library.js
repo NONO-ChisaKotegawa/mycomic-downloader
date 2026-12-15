@@ -74,13 +74,14 @@ function extFromFileOrUrl(file, url) {
   const m = String(url || '').split('?')[0].match(/\.([a-z0-9]+)$/i);
   return m ? m[1].toLowerCase() : 'jpg';
 }
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 
 /**
  * Retry pages recorded in each chapter's `missingDetail` (needs the source URL stored by newer downloads).
  * Successfully fetched pages are written and merged back into the chapter record; still-failing pages remain listed.
  * @returns {Promise<{repaired:number, stillMissing:number, chaptersFixed:number, book:object}>}
  */
-async function repairBook({ bookDir, proxy = '', userAgent = DEFAULT_UA, referer = 'https://mycomic.com/', onProgress } = {}) {
+async function repairBook({ bookDir, proxy = '', userAgent = DEFAULT_UA, referer = 'https://mycomic.com/' } = {}) {
   if (!bookDir) throw new Error('缺少作品目录');
   const meta = readMeta(bookDir);
   if (!meta || !meta.comic || !Array.isArray(meta.chapters)) throw new Error('找不到 manga.json，无法补缺页');
@@ -104,7 +105,6 @@ async function repairBook({ bookDir, proxy = '', userAgent = DEFAULT_UA, referer
       const page = Number(md && md.page);
       const url = md && md.url;
       if (!page || !url) { remainingDetail.push(md); continue; }
-      if (onProgress) { try { onProgress({ chapterTitle: rec.title, page, repaired, stillMissing: remainingDetail.length }); } catch (e) { /* ignore */ } }
       try {
         const r = await fetchImageWithRetry(url, {
           proxy, timeoutMs: 45000,
@@ -124,7 +124,7 @@ async function repairBook({ bookDir, proxy = '', userAgent = DEFAULT_UA, referer
       } catch (e) {
         remainingDetail.push(md);
       }
-      await new Promise((res) => setTimeout(res, 200));
+      await sleep(200);
     }
 
     if (recovered.size) {

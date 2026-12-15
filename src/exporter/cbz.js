@@ -4,11 +4,7 @@ const fsp = fs.promises;
 const path = require('path');
 const JSZip = require('jszip');
 const T = require('../template');
-
-function escXml(s) {
-  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-function pad(n, w = 3) { return String(n).padStart(w, '0'); }
+const { escXml, pad } = require('./xml');
 
 /**
  * Build one .cbz per chapter in exportDir, each containing page images + ComicInfo.xml.

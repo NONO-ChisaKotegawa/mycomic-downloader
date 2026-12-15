@@ -37,12 +37,9 @@ class MyComicService {
     throw new Error('無法識別的 mycomic 連結，請貼上作品、章節、排行或搜尋頁面連結');
   }
 
-  buildListUrl({ q = '', sort = '', page = 1, author = '', tag = '' } = {}) {
+  buildListUrl({ q = '', page = 1 } = {}) {
     const u = new URL(BASE + '/comics');
     if (q) u.searchParams.set('q', q);
-    if (sort) u.searchParams.set('sort', sort);
-    if (author) u.searchParams.set('filter[author]', author);
-    if (tag) u.searchParams.set('filter[tag]', tag);
     if (page && Number(page) > 1) u.searchParams.set('page', String(page));
     return u.toString();
   }

@@ -4,7 +4,6 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const pad = (n, w) => String(n).padStart(w, '0');
   const baseName = (p) => String(p || '').split(/[\\/]/).pop();
   const fmtSize = (n) => n >= 1048576 ? (n / 1048576).toFixed(2) + ' MB' : n >= 1024 ? (n / 1024).toFixed(0) + ' KB' : n + ' B';
 
@@ -223,8 +222,7 @@
       $('#concurrency').value = String(state.config.concurrency || 4);
       $('#expProgressBox').style.display = 'none';
       $('#expResults').innerHTML = '';
-      const oldExpLog = document.querySelector('#expLogBox');
-      if (oldExpLog) oldExpLog.remove();
+      $('#expLogBox').innerHTML = '';
       $('#dlLog').innerHTML = '';
       $('#dlProgressBox').style.display = 'none';
       renderDetail();
@@ -334,40 +332,31 @@
   }
 
   /* ---------------- template preview ---------------- */
-  function tplRender(tpl, vars) {
-    return String(tpl || '').replace(/\{(\w+)(?::(\d+))?\}/g, (m, n, p) => {
-      if (!Object.prototype.hasOwnProperty.call(vars, n)) return m;
-      let v = String(vars[n] == null ? '' : vars[n]);
-      if (p && /^\d+$/.test(v)) v = v.padStart(Number(p), '0');
-      return v;
-    });
-  }
-  function sanitizeSeg(s) {
-    let x = String(s == null ? '' : s).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().replace(/[. ]+$/g, '');
-    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(x)) x = '_' + x;
-    return x || '_';
-  }
+  let previewTimer = null;
+  let previewSeq = 0;
   function updatePreview() {
-    const el = $('#pathPreview');
-    if (!el || !state.detail) return;
-    const d = state.detail;
-    const selected = orderedSelected();
-    const ch = selected[0] || displayFlat().find((c) => c.available) || { id: 0, title: '第001话', group: '' };
-    const vars = {
-      comic: d.title || '作品名', author: d.author || (d.authors || [])[0] || '作者', year: d.year || '',
-      chapter: ch.title || '章节', chapterId: ch.id || 0, chapterIndex: 1, chapterTotal: selected.length || 0,
-      group: ch.group || '', pageIndex: 1, page: 1, ext: 'jpg',
-    };
-    const dirTpl = $('#chapterDirTpl').value.trim() || '{comic}/{chapterIndex:3} - {chapter}';
-    const nameTpl = $('#imageNameTpl').value.trim() || '{pageIndex:3}';
-    const base = ($('#dlDir').value.trim() || 'D:\\下载').replace(/[\\/]+/g, '\\');
-    let dir;
-    try {
-      dir = tplRender(dirTpl, vars).split(/[\\/]+/).map((s) => s.trim()).filter((s) => s && s !== '.' && s !== '..').map(sanitizeSeg).filter((s) => s && s !== '.' && s !== '..').join('\\');
-    } catch (e) { dir = '(模板无效)'; }
-    let name = tplRender(nameTpl, vars);
-    if (!/\{ext(?::\d+)?\}/.test(nameTpl) && !name.toLowerCase().endsWith('.jpg')) name += '.jpg';
-    el.textContent = `${base}\\${dir}\\${sanitizeSeg(name)}`;
+    if (!state.detail) return;
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(async () => {
+      const el = $('#pathPreview');
+      if (!el) return;
+      const seq = ++previewSeq;
+      const selected = orderedSelected();
+      const ch = selected[0] || displayFlat().find((c) => c.available) || { id: 0, title: '第001话', group: '' };
+      try {
+        const r = await api.previewPaths({
+          downloadDir: $('#dlDir').value.trim() || state.config.downloadDir || '',
+          chapterDirTpl: $('#chapterDirTpl').value.trim() || '{comic}/{chapterIndex:3} - {chapter}',
+          imageNameTpl: $('#imageNameTpl').value.trim() || '{pageIndex:3}',
+          comic: state.detail,
+          chapter: ch,
+          ext: 'jpg',
+        });
+        if (seq === previewSeq) el.textContent = r.fullPath;
+      } catch (e) {
+        if (seq === previewSeq) el.textContent = '(模板无效)';
+      }
+    }, 80);
   }
 
   /* ---------------- download ---------------- */
@@ -388,12 +377,31 @@
     $('#downloadBtn').disabled = on;
     $('#downloadBtn').textContent = on ? '下载中…' : '下载选中章节';
     $('#cancelBtn').style.display = on ? '' : 'none';
-    $('#dlProgressBox').style.display = on ? 'flex' : 'flex';
+    $('#dlProgressBox').style.display = 'flex';
     updateNavBadge();
     updateExportBtn();
   }
   function updateExportBtn() {
     $('#exportBtn').disabled = !(state.book && state.book.exists) || state.downloading || state.exporting;
+  }
+
+  async function requestCancel(btn) {
+    if (state.cancelRequested) return;
+    state.cancelRequested = true;
+    if (btn) { btn.disabled = true; btn.textContent = '正在取消…'; }
+    try {
+      await api.downloadCancel();
+      toast('已请求取消，等待当前页面完成…', 'warn');
+      scheduleManagerRefresh(false);
+      if (btn && btn.id === 'cancelBtn') dlLog('已请求取消，等待当前页面完成…', 'warn');
+    } catch (e) {
+      toast(e.message, 'err');
+      state.cancelRequested = false;
+      if (btn) btn.disabled = false;
+    }
+    setTimeout(() => {
+      if (btn && btn.isConnected) { btn.disabled = false; if (btn.id === 'cancelBtn') btn.textContent = '取消'; }
+    }, 1500);
   }
 
   async function startDownload() {
@@ -594,19 +602,7 @@
       <div class="progress"><div class="bar"><i id="mgrBar" style="width:${pct}%"></i></div><div class="ptext">${pct}%</div></div>
       <div class="mgr-active-path muted">${esc(task.bookDir || '')}</div>`;
     const btn = $('#mgrCancelBtn');
-    if (btn) {
-      btn.addEventListener('click', async () => {
-        if (state.cancelRequested) return;
-        state.cancelRequested = true;
-        btn.disabled = true;
-        btn.textContent = '正在取消…';
-        try {
-          await api.downloadCancel();
-          toast('已请求取消，等待当前页面完成…', 'warn');
-          scheduleManagerRefresh(false);
-        } catch (e) { toast(e.message, 'err'); }
-      });
-    }
+    if (btn) btn.addEventListener('click', () => requestCancel(btn));
   }
 
   function renderLibrary() {
@@ -683,6 +679,24 @@
     el.scrollTop = el.scrollHeight;
   }
 
+  function collectFormats(pairs) {
+    return pairs.filter(([sel]) => $(sel).checked).map(([, fmt]) => fmt);
+  }
+  function exportResultsHtml(res) {
+    const parts = [];
+    for (const r of res.results || []) {
+      parts.push(`<div class="exp-item">
+        <span class="exp-name" title="${esc(r.path)}">${esc(baseName(r.path))}</span>
+        <span class="exp-meta">${esc(r.format.toUpperCase())}${r.pages ? ' · ' + r.pages + ' 页' : ''} · ${fmtSize(r.size)}</span>
+        <button class="btn small" data-reveal="${esc(r.path)}">打开位置</button>
+      </div>`);
+    }
+    for (const er of res.errors || []) {
+      parts.push(`<div class="exp-item" style="border-color:#f2c4bf;background:#fff5f4"><span class="exp-name" style="color:#b03225">${esc(er.format.toUpperCase())} 失败：${esc(er.message)}</span></div>`);
+    }
+    return parts.join('');
+  }
+
   function openManagerExport(book) {
     state.managerExportBook = book;
     const c = book.comic || {};
@@ -710,10 +724,7 @@
   async function startManagerExport() {
     const book = state.managerExportBook;
     if (!book || state.exporting) return;
-    const formats = [];
-    if ($('#mFmtEpub').checked) formats.push('epub');
-    if ($('#mFmtCbz').checked) formats.push('cbz');
-    if ($('#mFmtPdf').checked) formats.push('pdf');
+    const formats = collectFormats([['#mFmtEpub', 'epub'], ['#mFmtCbz', 'cbz'], ['#mFmtPdf', 'pdf']]);
     if (!formats.length) { toast('请至少选择一种导出格式', 'err'); return; }
     const exportDir = $('#mExpDir').value.trim();
     try {
@@ -736,18 +747,7 @@
       $('#mExpText').textContent = '完成';
       mExpLog(`导出完成：生成 ${(res.results || []).length} 个文件` + ((res.errors || []).length ? `，${res.errors.length} 项失败` : ''), (res.errors || []).length ? 'warn' : 'ok');
       for (const er of res.errors || []) mExpLog(`✗ ${er.format.toUpperCase()}：${er.message}`, 'err');
-      const parts = [];
-      for (const r of res.results || []) {
-        parts.push(`<div class="exp-item">
-          <span class="exp-name" title="${esc(r.path)}">${esc(baseName(r.path))}</span>
-          <span class="exp-meta">${esc(r.format.toUpperCase())}${r.pages ? ' · ' + r.pages + ' 页' : ''} · ${fmtSize(r.size)}</span>
-          <button class="btn small" data-reveal="${esc(r.path)}">打开位置</button>
-        </div>`);
-      }
-      for (const er of res.errors || []) {
-        parts.push(`<div class="exp-item" style="border-color:#f2c4bf;background:#fff5f4"><span class="exp-name" style="color:#b03225">${esc(er.format.toUpperCase())} 失败：${esc(er.message)}</span></div>`);
-      }
-      $('#mExpResults').innerHTML = parts.join('');
+      $('#mExpResults').innerHTML = exportResultsHtml(res);
       toast((res.errors || []).length ? '导出完成，部分格式失败' : '导出完成', (res.errors || []).length ? 'err' : 'ok');
     } catch (e) {
       mExpLog('导出失败：' + e.message, 'err');
@@ -770,7 +770,7 @@
       if (b.exists) {
         state.book = b; state.bookDir = b.bookDir;
         el.classList.add('has');
-        el.innerHTML = `已下载 <b>${b.chapters.length}</b> 章 · <b>${b.totalPages}</b> 页`
+        el.innerHTML = `已下载 <b>${b.chapterCount}</b> 章 · <b>${b.totalPages}</b> 页`
           + (b.missingTotal ? `（站点缺页 ${b.missingTotal} 页）` : '')
           + `<br><span class="muted">${esc(b.bookDir)}</span>`;
       } else {
@@ -783,21 +783,12 @@
   }
 
   function expLog(text, cls) {
-    const el = $('#expLogBox') || ensureExpLog();
+    const el = $('#expLogBox');
     const div = document.createElement('div');
     if (cls) div.className = cls;
     div.textContent = text;
     el.appendChild(div);
     el.scrollTop = el.scrollHeight;
-  }
-  function ensureExpLog() {
-    let el = $('#expLogBox');
-    if (!el) {
-      el = document.createElement('pre');
-      el.id = 'expLogBox'; el.className = 'log';
-      $('#expResults').before(el);
-    }
-    return el;
   }
   function expProgress(pct, text) {
     $('#expBar').style.width = Math.max(0, Math.min(100, pct)) + '%';
@@ -808,17 +799,13 @@
     if (state.exporting) return;
     state.expTarget = 'detail';
     if (!state.book || !state.book.exists) { toast('请先下载章节', 'err'); return; }
-    const formats = [];
-    if ($('#fmtEpub').checked) formats.push('epub');
-    if ($('#fmtCbz').checked) formats.push('cbz');
-    if ($('#fmtPdf').checked) formats.push('pdf');
+    const formats = collectFormats([['#fmtEpub', 'epub'], ['#fmtCbz', 'cbz'], ['#fmtPdf', 'pdf']]);
     if (!formats.length) { toast('请至少选择一种导出格式', 'err'); return; }
     const exportDir = $('#expDir').value.trim();
     state.exporting = true; updateExportBtn();
     $('#exportBtn').textContent = '导出中…';
     $('#expResults').innerHTML = '';
-    const old = $('#expLogBox'); if (old) old.remove();
-    ensureExpLog().innerHTML = '';
+    $('#expLogBox').innerHTML = '';
     $('#expProgressBox').style.display = 'flex';
     expProgress(0, '准备中…');
     try {
@@ -840,35 +827,28 @@
     }
   }
   function renderExportResults(res) {
-    const box = $('#expResults');
-    const parts = [];
-    for (const r of res.results || []) {
-      parts.push(`<div class="exp-item">
-        <span class="exp-name" title="${esc(r.path)}">${esc(baseName(r.path))}</span>
-        <span class="exp-meta">${esc(r.format.toUpperCase())}${r.pages ? ' · ' + r.pages + ' 页' : ''} · ${fmtSize(r.size)}</span>
-        <button class="btn small" data-reveal="${esc(r.path)}">打开位置</button>
-      </div>`);
-    }
-    for (const er of res.errors || []) {
-      parts.push(`<div class="exp-item" style="border-color:#f2c4bf;background:#fff5f4"><span class="exp-name" style="color:#b03225">${esc(er.format.toUpperCase())} 失败：${esc(er.message)}</span></div>`);
-    }
-    box.innerHTML = parts.join('');
+    $('#expResults').innerHTML = exportResultsHtml(res);
+  }
+  function handleExportProgress(evt, ui) {
+    const fmt = (evt.format || '').toUpperCase();
+    if (evt.type === 'format-start') { ui.log(`开始导出 ${fmt}…`); ui.progress(2, `${fmt} 准备中`); }
+    else if (evt.type === 'progress') ui.progress(evt.percent || 0, `${fmt} · ${evt.text || ''}`);
+    else if (evt.type === 'format-done') ui.progress(100, `${fmt} 完成`);
+    else if (evt.type === 'format-error') ui.log(`${fmt} 失败：${evt.message}`, 'err');
   }
   function onExportEvent(evt) {
     if (!evt) return;
     if (state.expTarget === 'manager') {
-      const fmtM = (evt.format || '').toUpperCase();
-      if (evt.type === 'format-start') { mExpLog(`开始导出 ${fmtM}…`); $('#mExpText').textContent = `${fmtM} 准备中`; $('#mExpBar').style.width = '2%'; }
-      else if (evt.type === 'progress') { $('#mExpBar').style.width = Math.max(0, Math.min(100, evt.percent || 0)) + '%'; $('#mExpText').textContent = `${fmtM} · ${evt.text || ''}`; }
-      else if (evt.type === 'format-done') { $('#mExpBar').style.width = '100%'; $('#mExpText').textContent = `${fmtM} 完成`; }
-      else if (evt.type === 'format-error') mExpLog(`${fmtM} 失败：${evt.message}`, 'err');
+      handleExportProgress(evt, {
+        log: (text, cls) => mExpLog(text, cls),
+        progress: (pct, text) => {
+          $('#mExpBar').style.width = Math.max(0, Math.min(100, pct)) + '%';
+          $('#mExpText').textContent = text || '';
+        },
+      });
       return;
     }
-    const fmt = (evt.format || '').toUpperCase();
-    if (evt.type === 'format-start') { expLog(`开始导出 ${fmt}…`); expProgress(2, `${fmt} 准备中`); }
-    else if (evt.type === 'progress') expProgress(evt.percent || 0, `${fmt} · ${evt.text || ''}`);
-    else if (evt.type === 'format-done') expProgress(100, `${fmt} 完成`);
-    else if (evt.type === 'format-error') expLog(`${fmt} 失败：${evt.message}`, 'err');
+    handleExportProgress(evt, { log: expLog, progress: expProgress });
   }
 
   /* ---------------- settings ---------------- */
@@ -1057,12 +1037,7 @@
       if (d) $('#expDir').value = d;
     });
     $('#downloadBtn').addEventListener('click', startDownload);
-    $('#cancelBtn').addEventListener('click', async () => {
-      $('#cancelBtn').disabled = true;
-      state.cancelRequested = true;
-      try { await api.downloadCancel(); dlLog('已请求取消，等待当前页面完成…', 'warn'); } catch (e) {}
-      setTimeout(() => { $('#cancelBtn').disabled = false; }, 1500);
-    });
+    $('#cancelBtn').addEventListener('click', () => requestCancel($('#cancelBtn')));
 
     // download manager events
     $('#managerRefresh').addEventListener('click', () => refreshManager(true));

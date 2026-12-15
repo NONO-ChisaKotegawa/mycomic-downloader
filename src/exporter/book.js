@@ -52,15 +52,12 @@ async function fetchCover(book, { proxy = '', userAgent = DEFAULT_UA } = {}) {
       } else {
         buffer = await fsp.readFile(c.file);
       }
-      const info = await probeImage(buffer);
+      let info = await probeImage(buffer);
       let ext = info.format === 'jpeg' ? 'jpg' : info.format;
       if (!['jpg', 'png'].includes(ext)) {
         buffer = await toJpeg(buffer);
         ext = 'jpg';
-      }
-      if (!info.width || !info.height) {
-        const info2 = await probeImage(buffer);
-        info.width = info2.width; info.height = info2.height;
+        info = await probeImage(buffer);
       }
       return { buffer, ext, width: info.width || 1200, height: info.height || 1600 };
     } catch (e) { /* try next candidate */ }
