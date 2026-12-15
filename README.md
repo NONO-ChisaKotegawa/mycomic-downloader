@@ -175,7 +175,7 @@ git push -u origin main
 
 - 仓库内仅包含源码、图标、测试样本与配置；`node_modules/`、`release/` 等体积大或本地产物已被 `.gitignore` 排除。若在网页端上传，请勿把 `node_modules/` 一起拖入。
 - 发布安装包：把 `MyComic-Downloader-1.0.0-Setup.exe` 作为 GitHub Release 的附件上传（不要提交进仓库）。推送 `v1.0.0` 标签（如 `git tag v1.0.0 && git push origin v1.0.0`）或手动运行 `Build` 工作流时，GitHub Actions 会运行测试、构建安装包并上传为 Artifact；打标签时还会自动附加到对应 Release。
-- CI 工作流（`.github/workflows/build.yml`）按 GitHub 托管 Windows 运行器编写。首次在标签 `v1.0.0` 上运行时，`Build installer` 任务因 electron-builder 在 CI 标签构建中自动发布、缺少 `GH_TOKEN` 而失败（`GitHub Personal Access Token is not set`）；已在构建脚本加入 `--publish never` 并在本地模拟同样的 CI 环境（GitHub 远程、`CI=true`、`GITHUB_REF=refs/tags/v1.0.0`）复测构建成功，真实 GitHub 运行器仍需推送修复后确认。
+- CI 工作流（`.github/workflows/build.yml`）按 GitHub 托管 Windows 运行器编写。首次在标签 `v1.0.0` 上运行时，`Build installer` 任务因 electron-builder 在 CI 标签构建中自动发布、缺少 `GH_TOKEN` 而失败（`GitHub Personal Access Token is not set`）；已在构建脚本加入 `--publish never` 并在本地模拟同样的 CI 环境（GitHub 远程、`CI=true`、`GITHUB_REF=refs/tags/v1.0.0`）复测构建成功，随后在真实 GitHub 运行器上以 `workflow_dispatch` 手动触发验证：`Test (Windows)` 与 `Build installer` 均通过并产出安装包工件。工作流使用的 Action 已全部升级到 `node24` 运行时版本：`actions/checkout@v7.0.1`、`actions/setup-node@v7.2.0`、`actions/upload-artifact@v7.0.2`、`softprops/action-gh-release@v3.0.6`。
 
 ## 已知限制与声明
 
