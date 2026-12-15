@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const JSZip = require('jszip');
 const sharp = require('sharp');
-const { PDFDocument } = require('pdf-lib');
+const { PDFDocument, PDFName } = require('pdf-lib');
 
 const P = require('../src/scraper/parse');
 const T = require('../src/template');
@@ -141,6 +141,29 @@ async function testExport() {
   const pdf = await PDFDocument.load(fs.readFileSync(pdfRes.path));
   ok('PDF 4 页且元数据正确', pdf.getPageCount() === 4 && pdf.getTitle() === '测试漫画' && pdf.getAuthor() === '作者甲');
   ok('PDF 页面尺寸取自图片', Math.round(pdf.getPage(0).getWidth()) === 300 && Math.round(pdf.getPage(0).getHeight()) === 420 && Math.round(pdf.getPage(2).getWidth()) === 320);
+  const pctx = pdf.context;
+  const outlines = pctx.lookup(pdf.catalog.get(PDFName.of('Outlines')));
+  const siblings = (dict, key) => {
+    const out = [];
+    for (let cur = dict.get(PDFName.of(key)); cur; ) {
+      const item = pctx.lookup(cur);
+      out.push(item);
+      cur = item.get(PDFName.of('Next'));
+    }
+    return out;
+  };
+  const itemTitle = (it) => it.lookup(PDFName.of('Title')).decodeText();
+  const destPage = (it) => {
+    const dest = pctx.lookup(it.get(PDFName.of('Dest')));
+    const ref = dest.get(0).toString();
+    return pdf.getPages().findIndex((pg) => pg.ref.toString() === ref);
+  };
+  const topItems = outlines ? siblings(outlines, 'First') : [];
+  ok('PDF 章节书签按章节顺序写入', topItems.map(itemTitle).join('|') === '1. 第二话|2. 第一话', topItems.map(itemTitle).join('|'));
+  ok('PDF 章节书签目标页正确', topItems.length === 2 && destPage(topItems[0]) === 0 && destPage(topItems[1]) === 2, topItems.map(destPage).join(','));
+  const kids0 = topItems[0] ? siblings(topItems[0], 'First') : [];
+  ok('PDF 页级书签与计数正确', kids0.map(itemTitle).join('|') === '第 1 頁|第 2 頁' && destPage(kids0[1]) === 1 && Number(outlines.lookup(PDFName.of('Count')).toString()) === 6 && Number(topItems[0].lookup(PDFName.of('Count')).toString()) === 2, kids0.map(itemTitle).join('|'));
+  ok('PDF 打开时显示书签栏', !!pdf.catalog.get(PDFName.of('PageMode')) && pdf.catalog.get(PDFName.of('PageMode')).toString() === '/UseOutlines');
 
   // --- missing file resilience ---
   fs.renameSync(path.join(imgDir2, '002.jpg'), path.join(imgDir2, '002.jpg.bak'));
