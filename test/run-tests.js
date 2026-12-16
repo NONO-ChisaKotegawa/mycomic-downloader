@@ -288,7 +288,7 @@ async function testSources() {
   const c2 = await svc.chapter('https://mycomic.com/chapters/96338');
   ok('服务章节详情支持 ID 与 URL 且附带 sourceId', c1.pageCount === 28 && c2.pageCount === 28 && c1.sourceId === 'mycomic' && c2.sourceId === 'mycomic');
   ok('服务图片校验与请求头委托适配器', svc.isAllowedImageUrl('https://biccam.com/x.jpg') && !svc.isAllowedImageUrl('https://example.com/x.jpg') && (await svc.imageRequest('https://biccam.com/x.jpg')).headers.Referer === 'https://mycomic.com/');
-  ok('服务暴露站点信息列表', svc.listSources().length === 4 && svc.listSources()[0].id === 'mycomic' && svc.defaultSourceId === 'mycomic');
+  ok('服务暴露站点信息列表', svc.listSources().length === 5 && svc.listSources()[0].id === 'mycomic' && svc.listSources().some((x) => x.id === 'jmcomic') && svc.defaultSourceId === 'mycomic');
 
   // 新增站点只需注册适配器即可被路由与调用
   const mock = {
@@ -423,7 +423,7 @@ async function testGeneric() {
   ok('回退路由：detail 经服务补充来源并可取图', det.title === '示例作品' && det.sourceId === 'generic:example-manga.test' && svc.isAllowedImageUrl('https://img.example-manga.test/covers/42.jpg'));
   const ch = await svc.chapter(chapterUrl, { sourceId: 'generic:example-manga.test' });
   ok('回退路由：chapter 经服务返回图片并保持 sourceId', ch.pageCount === 4 && ch.sourceId === 'generic:example-manga.test' && ch.sourceName === 'example-manga.test');
-  ok('回退路由：listSources 仍只列专用站点', svc.listSources().length === 4);
+  ok('回退路由：listSources 仍只列专用站点', svc.listSources().length === 5 && svc.listSources().some((x) => x.id === 'jmcomic'));
 
   // 嗅探核心
   const sniffed = normalizeSniffCandidates(
@@ -583,6 +583,50 @@ async function testRules() {
   ok('规则仓库：损坏 JSON 记为错误并继续', storeErr.list().length === 0 && storeErr.errors.length === 1 && /JSON/.test(storeErr.errors[0].message), JSON.stringify(storeErr.errors));
 }
 
+
+async function testJmcomic() {
+  section('禁漫天堂适配器（18comic.vip）');
+  const J = require('../src/sources/jmcomic');
+  const albumUrl = 'https://18comic.vip/album/1448845/test-work';
+  const photoUrl = 'https://18comic.vip/photo/1448845';
+
+  const album = J.parseAlbum(fx('jm_album.html'), albumUrl);
+  ok('禁漫：作品元数据（标题/作者/封面/页数与日期）', album.id === 1448845 && album.title === '测试禁漫作品' && album.author === 'AuthorA' && album.cover === 'https://cdn-msp2.18comic.vip/media/albums/1448845.jpg?u=1782524291' && album.updatedAt === '2026-06-27' && album.year === 2026 && album.tags.join(',') === '全彩,CG,英文', JSON.stringify({ id: album.id, t: album.title, a: album.author, c: album.cover, u: album.updatedAt, tags: album.tags }));
+  ok('禁漫：单章作品回退为第1話并忽略评论区链接', album.chapters.length === 1 && album.chapters[0].id === '1448845' && album.chapters[0].title === '第1話' && album.chapterGroups.length === 1, JSON.stringify(album.chapters));
+
+  const photo = J.parsePhoto(fx('jm_photo.html'), photoUrl);
+  ok('禁漫：阅读页变量与作品关联', photo.aid === 1448845 && photo.scrambleId === 220980 && photo.comicId === 1448845 && photo.chapterId === '1448845' && photo.comicTitle === '测试禁漫作品' && photo.chapterTitle === '第1話', JSON.stringify({ aid: photo.aid, sid: photo.scrambleId, cid: photo.comicId, ct: photo.comicTitle, cht: photo.chapterTitle }));
+  ok('禁漫：按 page_arr 生成图片清单并标注解扰信息', photo.pageCount === 3 && photo.images.map((x) => x.index).join(',') === '1,2,3' && photo.images[0].url === 'https://cdn-msp.18comic.vip/media/photos/1448845/00001.webp' && photo.images[1].url === 'https://cdn-msp2.18comic.vip/media/photos/1448845/00002.webp' && photo.images[2].url === 'https://cdn-msp.18comic.vip/media/photos/1448845/00029.webp' && photo.images.every((x) => x.ext === 'webp' && x.scramble.type === 'jmcomic' && x.scramble.aid === 1448845 && x.scramble.scrambleId === 220980) && photo.images[2].scramble.fileName === '00029', JSON.stringify(photo.images.map((x) => ({ u: x.url, s: x.scramble }))));
+
+  ok('禁漫解扰：分割数公式（真实页面参数）', J.getScrambleNum(1448845, '00001', 220980) === 4 && J.getScrambleNum(1448845, '00029', 220980) === 2 && J.getScrambleNum(100000, '00001', 220980) === 0 && J.getScrambleNum(250000, '00001', 220980) === 10 && J.getScrambleNum(1448845, '00001.webp', 220980) === 4);
+  const rows = Buffer.from([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const decoded = J.descrambleRaw(rows, 1, 10, 1, 4);
+  ok('禁漫解扰：像素分段还原顺序正确', Array.from(decoded).join(',') === '6,7,8,9,4,5,2,3,0,1', Array.from(decoded).join(','));
+  const sharp = require('sharp');
+  const little = await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 10, g: 20, b: 30 } } }).webp().toBuffer();
+  ok('禁漫解扰：无需解扰的图片原样返回', (await J.decodeJmImage(little, { url: 'https://cdn-msp.18comic.vip/media/photos/100000/00001.webp', ext: 'webp' })) === little);
+
+  const session = { calls: [], async fetchHtml(url) {
+    this.calls.push(url);
+    if (/\/album\/1448845/.test(url)) return { html: fx('jm_album.html'), finalUrl: url };
+    if (/\/photo\/1448845/.test(url)) return { html: fx('jm_photo.html'), finalUrl: url };
+    throw new Error('unexpected: ' + url);
+  } };
+  const svc = new ComicService(session, () => {});
+  const rAlbum = svc.resolve(albumUrl);
+  const rPhoto = svc.resolve(photoUrl);
+  const rDigits = svc.resolve('1448845');
+  ok('禁漫：链接与车号路由', rAlbum.type === 'comic' && rAlbum.id === 1448845 && rAlbum.sourceId === 'jmcomic' && rPhoto.type === 'chapter' && rPhoto.id === '1448845' && rPhoto.sourceId === 'jmcomic' && rDigits.type === 'comic' && rDigits.id === 1448845, JSON.stringify([rAlbum, rPhoto, rDigits]));
+  let bad = '';
+  try { svc.resolve('https://18comic.vip/albums/meiman'); } catch (e) { bad = e.message; }
+  ok('禁漫：无法识别的站内页给出明确错误', /無法識別/.test(bad), bad);
+  ok('禁漫：图片域名白名单与 Referer', svc.isAllowedImageUrl('https://cdn-msp.18comic.vip/media/photos/1448845/00001.webp') && svc.isAllowedImageUrl('https://cdn-msp2.18comic.vip/media/photos/1448845/00002.webp') && !svc.isAllowedImageUrl('https://evil.test/x.jpg') && (await svc.imageRequest('https://cdn-msp.18comic.vip/media/photos/1448845/00001.webp')).headers.Referer === 'https://18comic.vip/', JSON.stringify(await svc.imageRequest('https://cdn-msp.18comic.vip/x.webp')));
+  const d = await svc.detail(1448845, { sourceId: 'jmcomic' });
+  const ch = await svc.chapter('1448845', { sourceId: 'jmcomic' });
+  ok('禁漫：适配器 detail/chapter 经服务返回规范化数据', d.title === '测试禁漫作品' && d.sourceId === 'jmcomic' && ch.pageCount === 3 && ch.sourceId === 'jmcomic' && session.calls.length === 2, JSON.stringify({ calls: session.calls }));
+  ok('禁漫：服务按来源调用解扰钩子（无需解扰数据保持原样）', (await svc.decodeImage(little, { url: 'https://cdn-msp.18comic.vip/media/photos/100000/00001.webp', ext: 'webp' }, { comic: { sourceId: 'jmcomic' } })) === little);
+}
+
 (async () => {
   await testParsers();
   testTemplate();
@@ -592,5 +636,6 @@ async function testRules() {
   await testMoreSources();
   await testGeneric();
   await testRules();
+  await testJmcomic();
   console.log('\n' + passed + ' 项通过' + (process.exitCode ? '，存在失败项' : '，全部通过'));
 })().catch((e) => { console.error('TEST ERROR', e); process.exit(1); });

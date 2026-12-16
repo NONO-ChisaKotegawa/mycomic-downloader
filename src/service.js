@@ -75,6 +75,18 @@ class ComicService {
     if (fallback && typeof fallback.rememberImageHosts === 'function') fallback.rememberImageHosts(urls, pageUrl, refererOrigin);
   }
 
+  /** 下载落盘前的图片后处理（如禁漫图片解扰）；无对应处理时原样返回。 */
+  async decodeImage(buffer, image, context = {}) {
+    let src = null;
+    const sid = context && context.comic && context.comic.sourceId;
+    if (sid) {
+      try { src = this.registry.get(sid); } catch (e) { src = null; }
+    }
+    if (!src) src = this.registry.findByImageUrl((image && image.url) || '');
+    if (src && typeof src.decodeImage === 'function') return src.decodeImage(buffer, image || {}, context);
+    return buffer;
+  }
+
   /** 规则包重新加载后清空通用解析的页面缓存。 */
   clearGenericCache() {
     const fallback = this.registry._fallback;

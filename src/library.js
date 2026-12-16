@@ -83,7 +83,7 @@ const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
  * Successfully fetched pages are written and merged back into the chapter record; still-failing pages remain listed.
  * @returns {Promise<{repaired:number, stillMissing:number, chaptersFixed:number, book:object}>}
  */
-async function repairBook({ bookDir, proxy = '', userAgent = DEFAULT_UA, referer = '', resolveImage = null } = {}) {
+async function repairBook({ bookDir, proxy = '', userAgent = DEFAULT_UA, referer = '', resolveImage = null, decodeImage = null } = {}) {
   if (!bookDir) throw new Error('缺少作品目录');
   const meta = readMeta(bookDir);
   if (!meta || !meta.comic || !Array.isArray(meta.chapters)) throw new Error('找不到 manga.json，无法补缺页');
@@ -118,7 +118,10 @@ async function repairBook({ bookDir, proxy = '', userAgent = DEFAULT_UA, referer
         const fileName = md.file || `${String(page).padStart(3, '0')}.${extFromFileOrUrl('', url)}`;
         const target = path.join(absDir, fileName);
         const tmp = target + '.part';
-        await fsp.writeFile(tmp, r.buffer);
+        const buffer = decodeImage
+          ? (await decodeImage(r.buffer, { url, page, file: fileName, ext: md.ext || extFromFileOrUrl(fileName, url), scramble: md.scramble || null }, { purpose: 'repair' })) || r.buffer
+          : r.buffer;
+        await fsp.writeFile(tmp, buffer);
         await fsp.rename(tmp, target);
         if (!knownIndexes.has(page)) {
           images.push({ index: page, file: fileName, width: 0, height: 0, ext: extFromFileOrUrl(fileName, url) });

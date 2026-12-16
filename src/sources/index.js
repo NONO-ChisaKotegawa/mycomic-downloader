@@ -5,6 +5,7 @@ const { createWmh1234Adapter } = require('./wmh1234');
 const { createDogemangaAdapter } = require('./dogemanga');
 const { createCopy4000Adapter } = require('./copy4000');
 const { createGenericAdapter } = require('./generic');
+const { createJmComicAdapter } = require('./jmcomic');
 
 class SourceRegistry {
   constructor() {
@@ -83,6 +84,7 @@ function createDefaultRegistry(context = {}) {
   registry.register(createWmh1234Adapter(context));
   registry.register(createDogemangaAdapter(context));
   registry.register(createCopy4000Adapter(context));
+  registry.register(createJmComicAdapter(context));
   if (context.generic !== false) registry.register(createGenericAdapter(context), { fallback: true });
   return registry;
 }

@@ -291,6 +291,7 @@ function registerIpc() {
           userAgent: session.userAgent || DEFAULT_UA,
           referer: downloadReferer(svc, comic),
           resolveImage: (url, ctx) => svc.imageRequest(url, ctx),
+          decodeImage: (buf, img, ctx) => svc.decodeImage(buf, img, ctx),
         },
         service: svc,
         hooks: { onEvent, isCancelled: () => state.cancel },
@@ -351,6 +352,7 @@ function registerIpc() {
       userAgent: (session && session.userAgent) || DEFAULT_UA,
       referer: svc.getSource().baseUrl + '/',
       resolveImage: (url, ctx) => svc.imageRequest(url, ctx),
+      decodeImage: (buf, img, ctx) => svc.decodeImage(buf, img, ctx),
     });
   }));
 

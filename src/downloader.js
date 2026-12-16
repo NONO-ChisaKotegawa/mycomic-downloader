@@ -157,6 +157,7 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
   const userAgent = options.userAgent || DEFAULT_UA;
   const referer = options.referer || '';
   const resolveImage = options.resolveImage || null;
+  const decodeImage = options.decodeImage || null;
 
   const bookDir = bookDirFor(downloadDir, comic);
   fs.mkdirSync(bookDir, { recursive: true });
@@ -226,8 +227,9 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
           proxy, timeoutMs: 45000,
           headers: { 'User-Agent': userAgent, ...(req.headers || {}) },
         }, { retries, isCancelled });
+        const buffer = decodeImage ? (await decodeImage(r.buffer, plan.page, { comic, chapter: ch })) || r.buffer : r.buffer;
         const tmp = plan.abs + '.part';
-        await fsp.writeFile(tmp, r.buffer);
+        await fsp.writeFile(tmp, buffer);
         await fsp.rename(tmp, plan.abs);
         return { index: plan.page.index, file: plan.fileName, width: plan.page.width || 0, height: plan.page.height || 0, ext: plan.page.ext };
       };
@@ -295,7 +297,10 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
         pageCount: okRecords.length,
         expectedPages: pagePlans.length,
         missingPages: pageErrors.map((p) => p.page).sort((a, b) => a - b),
-        missingDetail: pageErrors.map((p) => ({ page: p.page, file: p.file, url: p.url, message: p.message })).sort((a, b) => a.page - b.page),
+        missingDetail: pageErrors.map((p) => {
+          const src = pagePlans[p.pos] && pagePlans[p.pos].page;
+          return { page: p.page, file: p.file, url: p.url, message: p.message, scramble: (src && src.scramble) || null, ext: (src && src.ext) || '' };
+        }).sort((a, b) => a.page - b.page),
         images: okRecords,
         chapterUrl: detail.chapterUrl || '',
         comicId: comic.id,
