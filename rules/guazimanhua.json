@@ -1,0 +1,33 @@
+{
+  "id": "guazimanhua",
+  "name": "瓜子漫画",
+  "version": 1,
+  "domains": ["guazimanhua.com"],
+  "imageHosts": ["img.guazicdn.com"],
+  "referer": "https://www.guazimanhua.com/",
+  "comic": {
+    "urlPattern": "/comic\\.php\\?id=\\d+",
+    "title": ["#cinema-title", "h1"],
+    "cover": ["img.cinema-cover@src", "img.mobile-comic-cover@src"],
+    "author": [{ "selector": "[data-mobile-comic-author]", "regex": "作者[:：]\\s*(.+)" }],
+    "description": [".mobile-comic-desc", "meta[name='description']@content"],
+    "chapters": {
+      "selector": ".mobile-chapter-grid a",
+      "title": "@text",
+      "url": "@href",
+      "group": "章节",
+      "filter": { "urlRegex": "chapter\\.php\\?id=\\d+" }
+    }
+  },
+  "chapter": {
+    "urlPattern": "/chapter\\.php\\?id=\\d+",
+    "title": ["h1", "title"],
+    "comicTitle": [".reader-header a[href^='/comic.php']"],
+    "images": {
+      "selector": "img.reading-image",
+      "url": ["@data-src", "@src"],
+      "excludeUrlRegex": "logo|avatar|qrcode",
+      "useDefaultFilters": true
+    }
+  }
+}

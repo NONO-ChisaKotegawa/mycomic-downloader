@@ -500,10 +500,22 @@ async function testRules() {
   fs.mkdirSync(userDir, { recursive: true });
   const builtinDir = path.join(__dirname, '..', 'rules');
   const store = new R.RuleStore({ builtinDir, userDir, log: () => {} });
-  ok('规则仓库：内置目录无有效规则且无解析错误', store.list().length === 0 && store.errors.length === 0, JSON.stringify(store.errors));
+  const builtinGzm = store.list().find((r) => r.id === 'guazimanhua');
+  ok('规则仓库：内置瓜子漫画规则可加载且无解析错误', !!builtinGzm && builtinGzm.origin === 'builtin' && store.errors.length === 0 && store.list().length === 1, JSON.stringify({ rules: store.list().map((r) => r.id), errors: store.errors }));
   const imp = store.importPayload({ rules: [rule, { id: 'broken-rule' }] });
-  ok('规则仓库：导入有效规则并报告无效项', imp.imported.length === 1 && imp.imported[0].id === 'rule-site' && imp.errors.length === 1 && store.list()[0].origin === 'user', JSON.stringify({ imported: imp.imported, errors: imp.errors }));
-  ok('规则仓库：按域名后缀匹配规则', store.match('https://rule.test/r/9').length === 1 && store.match('https://m.rule.test/r/9').length === 1 && store.match('https://other.test/r/9').length === 0);
+  ok('规则仓库：导入有效规则并报告无效项', imp.imported.length === 1 && imp.imported[0].id === 'rule-site' && imp.errors.length === 1 && store.list().find((r) => r.id === 'rule-site').origin === 'user' && store.list().length === 2, JSON.stringify({ imported: imp.imported, errors: imp.errors }));
+  ok('规则仓库：按域名后缀匹配规则', store.match('https://rule.test/r/9').length === 1 && store.match('https://m.rule.test/r/9').length === 1 && store.match('https://other.test/r/9').length === 0 && store.match('https://www.guazimanhua.com/comic.php?id=1').length === 1);
+
+  // 真实站点规则：瓜子漫画（样本为真实页面）
+  const gzmRule = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'rules', 'guazimanhua.json'), 'utf8'));
+  const gzmDetailUrl = 'https://www.guazimanhua.com/comic.php?id=18741';
+  const gzmChapterUrl = 'https://www.guazimanhua.com/chapter.php?id=2631909';
+  const gd = E.parseRuleDetail(gzmRule, fx('gzm_detail.html'), gzmDetailUrl);
+  ok('瓜子漫画规则：作品标题/作者/封面/简介', gd.title === '重生水浒世界之最强武大郎' && gd.author === '喵喵动漫,喵喵文化' && gd.authors.join(',') === '喵喵动漫,喵喵文化' && gd.cover === 'https://img.guazicdn.com/th/comics/cover/16118/260421/cover.webp' && gd.description.startsWith('现代青年武植穿越水浒世界') && gd.sourceName === '瓜子漫画' && gd.ruleId === 'guazimanhua', JSON.stringify({ t: gd.title, a: gd.author, c: gd.cover, s: gd.sourceName }));
+  ok('瓜子漫画规则：章节列表 121 章且按站点顺序', gd.chapterCount === 121 && gd.chapters[0].title === '118 忠肝义胆' && gd.chapters[0].id === gzmChapterUrl && gd.chapters[120].title === '0 预告' && gd.chapters.every((c) => c.id.startsWith('https://www.guazimanhua.com/chapter.php?id=') && c.available), JSON.stringify({ n: gd.chapterCount, first: gd.chapters[0], last: gd.chapters[120] }));
+  const gc = E.parseRuleChapter(gzmRule, fx('gzm_chapter.html'), gzmChapterUrl);
+  ok('瓜子漫画规则：章节标题/所属作品/56 页图片', gc.chapterTitle === '118 忠肝义胆' && gc.comicTitle === '重生水浒世界之最强武大郎' && gc.pageCount === 56 && gc.images[0].index === 1 && gc.images[0].ext === 'webp' && gc.images[0].url === 'https://img.guazicdn.com/mh1234/comics/44399/4045157/0000-f9316e4ceef738aa.webp' && gc.images[55].url.endsWith('/0055-d3026d3a298d89c7.webp') && gc.ruleId === 'guazimanhua', JSON.stringify({ t: gc.chapterTitle, c: gc.comicTitle, n: gc.pageCount, first: gc.images[0] }));
+  ok('瓜子漫画规则：URL 模式区分作品页与章节页', E.chooseRuleKind(gzmRule, gzmDetailUrl, 'chapter') === 'comic' && E.chooseRuleKind(gzmRule, gzmChapterUrl, 'detail') === 'chapter');
   // 用户规则覆盖内置同名规则
   const dupBuiltinDir = path.join(tmpRoot, 'builtin');
   fs.mkdirSync(dupBuiltinDir, { recursive: true });

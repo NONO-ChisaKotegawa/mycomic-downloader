@@ -64,8 +64,11 @@ class RuleStore {
       catch (e) { return []; }
     };
 
-    // 1) 内置规则（rules/*.json，不递归 templates/）
-    for (const f of listJson(this.builtinDir)) this._readPackFile(path.join(this.builtinDir, f), 'builtin', add);
+    // 1) 内置规则（rules/*.json，不递归 templates/；remote-pack.json 是远程规则清单，仅由远程更新加载）
+    for (const f of listJson(this.builtinDir)) {
+      if (f.toLowerCase() === 'remote-pack.json') continue;
+      this._readPackFile(path.join(this.builtinDir, f), 'builtin', add);
+    }
     // 2) 远程更新的规则包
     const remoteFile = path.join(this.userDir, 'remote-pack.json');
     if (fs.existsSync(remoteFile)) this._readPackFile(remoteFile, 'remote', add);
