@@ -8,6 +8,7 @@ const { ComicService } = require('./src/service');
 const { downloadComic, readMeta, bookDirFor, DEFAULT_UA, fetchImageWithRetry } = require('./src/downloader');
 const { exportBook } = require('./src/exporter');
 const { scanLibrary, repairBook } = require('./src/library');
+const { Sniffer } = require('./src/sniffer');
 
 const userDataDir = process.env.MYCOMIC_USER_DATA || app.getPath('userData');
 app.setPath('userData', userDataDir);
@@ -18,6 +19,7 @@ let mainWindow = null;
 let config = null;
 let session = null;
 let service = null;
+let sniffer = null;
 const state = { downloading: false, cancel: false, exporting: false, currentTask: null, currentTaskProgress: null, tasks: [] };
 
 function configPath() { return path.join(userDataDir, 'config.json'); }
@@ -92,8 +94,18 @@ function ensureService(force = false) {
     executablePath: config.browserPath,
     log: pushLog,
   });
-  service = new ComicService(session, pushLog);
+  service = new ComicService(session, pushLog, { dataDir: userDataDir });
   return service;
+}
+
+function downloadReferer(svc, comic) {
+  try {
+    if (comic && comic.url && /^https?:\/\//i.test(comic.url)) return new URL(comic.url).origin + '/';
+  } catch (e) { /* ignore */ }
+  try {
+    const src = svc.getSource(comic && comic.sourceId);
+    return src && /^https?:\/\//i.test(src.baseUrl || '') ? src.baseUrl.replace(/\/+$/, '') + '/' : '';
+  } catch (e) { return ''; }
 }
 
 function wrap(handler) {
@@ -263,7 +275,7 @@ function registerIpc() {
           concurrency: options.concurrency || config.concurrency,
           proxy: config.proxy,
           userAgent: session.userAgent || DEFAULT_UA,
-          referer: svc.getSource(comic.sourceId).baseUrl + '/',
+          referer: downloadReferer(svc, comic),
           resolveImage: (url, ctx) => svc.imageRequest(url, ctx),
         },
         service: svc,
@@ -372,6 +384,28 @@ function registerIpc() {
 
   ipcMain.handle('shell:reveal', wrap(async (p) => { if (p) shell.showItemInFolder(p); return true; }));
   ipcMain.handle('shell:openPath', wrap(async (p) => { if (p) return shell.openPath(p); return ''; }));
+
+  ipcMain.handle('sniff:open', wrap(async (url) => ensureSniffer().open(url || '')));
+  ipcMain.handle('sniff:state', wrap(async () => ensureSniffer().state()));
+  ipcMain.handle('sniff:close', wrap(async () => ensureSniffer().close()));
+  ipcMain.handle('sniff:inspect', wrap(async (opts) => ensureSniffer().inspect(opts || {})));
+  ipcMain.handle('sniff:save', wrap(async (payload) => ensureSniffer().saveChapter(payload || {})));
+  ipcMain.handle('sniff:auto', wrap(async (payload) => ensureSniffer().autoCapture(payload || {})));
+  ipcMain.handle('sniff:stop', wrap(async () => ({ stopped: ensureSniffer().stopAuto() })));
+}
+
+function ensureSniffer() {
+  if (sniffer) return sniffer;
+  sniffer = new Sniffer({
+    userDataDir,
+    getConfig: () => config || {},
+    log: pushLog,
+    onEvent: (evt) => send('sniff:event', evt),
+    onImages: (urls, pageUrl) => {
+      try { ensureService().rememberImageHosts(urls, pageUrl); } catch (e) { /* ignore */ }
+    },
+  });
+  return sniffer;
 }
 
 function createWindow() {
@@ -409,5 +443,8 @@ if (!gotLock) {
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
   app.on('window-all-closed', () => { app.quit(); });
-  app.on('before-quit', () => { if (session) session.close().catch(() => {}); });
+  app.on('before-quit', () => {
+    if (sniffer) { try { sniffer.close(); } catch (e) { /* ignore */ } }
+    if (session) session.close().catch(() => {});
+  });
 }

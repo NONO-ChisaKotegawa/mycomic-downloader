@@ -19,6 +19,7 @@
     <nav class="nav">
       <button class="nav-btn active" data-nav="rank"><span class="nav-ico">🏆</span>排行榜</button>
       <button class="nav-btn" data-nav="search"><span class="nav-ico">🔍</span>搜索漫画</button>
+      <button class="nav-btn" data-nav="sniff"><span class="nav-ico">🌐</span>嗅探阅读</button>
       <button class="nav-btn" data-nav="manager"><span class="nav-ico">📥</span>下载管理<span class="nav-badge" id="navMgrBadge" style="display:none">下载中</span></button>
       <button class="nav-btn" data-nav="settings"><span class="nav-ico">⚙️</span>设置</button>
     </nav>
@@ -30,7 +31,7 @@
 
   <main class="main">
     <header class="topbar">
-      <input id="urlInput" type="text" placeholder="粘贴 mycomic 链接 / 作品 ID / 关键词，例如 https://mycomic.com/comics/1">
+      <input id="urlInput" type="text" placeholder="粘贴漫画链接：默认 mycomic，也支持漫画1234网 / 漫画狗 / 拷贝漫画及任意站点通用解析；或输入关键词">
       <button id="resolveBtn" class="btn primary">解析</button>
     </header>
 
@@ -69,6 +70,38 @@
         <button id="pagePrev" class="btn">上一页</button>
         <span id="pageInfo"></span>
         <button id="pageNext" class="btn">下一页</button>
+      </div>
+    </section>
+
+    <!-- 嗅探阅读 -->
+    <section class="view" id="view-sniff">
+      <div class="view-head">
+        <h1>嗅探阅读（任意站点兜底）</h1>
+        <div class="head-actions"><button id="sniffClose" class="btn small">关闭嗅探窗口</button></div>
+      </div>
+      <div class="card sniff-card">
+        <p class="muted sniff-tip">在下方输入任意公开漫画页面链接，点「打开网页」会弹出独立的内置浏览器窗口。在浏览器里正常翻页、滚动阅读，本页会实时统计捕获到的图片；点「保存当前页为章节」即可把当前显示的全部漫画图片下载到作品库，之后可照常导出 EPUB / CBZ / PDF。勾选「自动翻章」时，程序会沿页面的「下一章」链接连续保存。</p>
+        <div class="row sniff-url-row">
+          <input id="sniffUrl" class="input" placeholder="例如 https://example.com/comic/123/chapter/1" spellcheck="false">
+          <button id="sniffOpen" class="btn primary">打开网页</button>
+        </div>
+        <div id="sniffStatus" class="sniff-status">嗅探窗口尚未打开</div>
+        <div class="sniff-fields">
+          <label class="field">作品名（留空则用页面标题）
+            <input id="sniffComicTitle" class="input" placeholder="作品名称">
+          </label>
+          <label class="field">章节名（留空则用页面标题）
+            <input id="sniffChapterTitle" class="input" placeholder="章节名称">
+          </label>
+        </div>
+        <div class="row sniff-actions">
+          <button id="sniffInspect" class="btn">检查当前页图片</button>
+          <button id="sniffSave" class="btn primary">保存当前页为章节</button>
+          <label class="check sniff-auto-check"><input type="checkbox" id="sniffAutoMode"> <span>自动翻章（连续保存）</span></label>
+          <button id="sniffStop" class="btn danger" style="display:none">停止自动捕获</button>
+        </div>
+        <div id="sniffPreview" class="sniff-preview muted"></div>
+        <pre id="sniffLog" class="log"></pre>
       </div>
     </section>
 

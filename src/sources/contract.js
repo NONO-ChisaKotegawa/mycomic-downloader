@@ -100,7 +100,9 @@ function validateAdapter(adapter) {
   }
   if (!isHttpUrl(adapter.baseUrl)) throw new Error(`站点适配器 baseUrl 无效：${adapter.baseUrl}`);
   for (const key of ['domains', 'imageHosts']) {
-    if (!Array.isArray(adapter[key]) || !adapter[key].length || adapter[key].some((d) => typeof d !== 'string' || !d.trim())) {
+    const list = adapter[key];
+    const allowEmpty = !!adapter.generic;
+    if (!Array.isArray(list) || (!allowEmpty && !list.length) || list.some((d) => typeof d !== 'string' || !d.trim())) {
       throw new Error(`站点适配器字段 ${key} 必须是非空字符串数组`);
     }
   }

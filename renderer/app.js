@@ -31,6 +31,7 @@
     cancelRequested: false,
     mgrTimer: null,
     mgrRefreshFull: false,
+    sniff: { open: false, busy: false, pageUrl: '', title: '', capturedCount: 0 },
   };
 
   let toastTimer = null;
@@ -155,7 +156,10 @@
     btn.disabled = true; btn.textContent = '解析中…';
     try {
       const t = await api.resolveTarget(raw);
-      if (t.type === 'comic') {
+      if (t.type === 'auto') {
+        toast('使用通用解析：' + (t.sourceName || t.sourceId || ''), 'ok');
+        await openComic(t.id, { sourceId: t.sourceId });
+      } else if (t.type === 'comic') {
         await openComic(t.id, { sourceId: t.sourceId });
       } else if (t.type === 'chapter') {
         const c = await api.chapterInfo(t.id, t.sourceId);
@@ -859,7 +863,124 @@
     handleExportProgress(evt, { log: expLog, progress: expProgress });
   }
 
-  /* ---------------- settings ---------------- */
+    /* ---------------- sniff ---------------- */
+  function sniffLog(text, cls) {
+    const el = $('#sniffLog');
+    if (!el) return;
+    const div = document.createElement('div');
+    if (cls) div.className = cls;
+    div.textContent = text;
+    el.appendChild(div);
+    el.scrollTop = el.scrollHeight;
+  }
+  function renderSniff() {
+    const el = $('#sniffStatus');
+    if (!el) return;
+    const st = state.sniff;
+    if (!st.open) { el.className = 'sniff-status'; el.textContent = '嗅探窗口尚未打开'; return; }
+    el.className = 'sniff-status open';
+    el.textContent = `嗅探窗口已打开：${st.title || '（无标题）'} · 已捕获网络图片 ${st.capturedCount || 0} 张` + (st.busy ? ' · 自动捕获进行中…' : '') + `\n${st.pageUrl || ''}`;
+  }
+  async function sniffRefreshState() {
+    try { const s = await api.sniffState(); state.sniff = { ...state.sniff, ...s }; renderSniff(); } catch (e) { /* ignore */ }
+  }
+  async function sniffInspect(silent) {
+    btnBusy($('#sniffInspect'), true, '检查中…');
+    try {
+      const info = await api.sniffInspect({ scroll: true });
+      state.sniff.open = true;
+      state.sniff.pageUrl = info.pageUrl;
+      state.sniff.title = info.title;
+      state.sniff.capturedCount = info.capturedCount;
+      renderSniff();
+      if (!$('#sniffComicTitle').value.trim() && info.docName) $('#sniffComicTitle').value = info.docName;
+      if (!$('#sniffChapterTitle').value.trim() && info.docName) $('#sniffChapterTitle').value = info.docName;
+      $('#sniffPreview').textContent = `当前页面识别到 ${info.images.length} 张图片（网络捕获 ${info.capturedCount} 张）` + (info.nextUrl ? ` · 下一章链接：${info.nextUrl}` : ' · 未找到下一章链接');
+      if (!silent) sniffLog(`检查完成：识别到 ${info.images.length} 张图片`, info.images.length ? 'ok' : 'warn');
+      return info;
+    } catch (e) {
+      if (!silent) { sniffLog('检查失败：' + e.message, 'err'); toast(e.message, 'err', 5000); }
+      throw e;
+    } finally { btnBusy($('#sniffInspect'), false, '检查当前页图片'); }
+  }
+  async function sniffOpen() {
+    const url = $('#sniffUrl').value.trim();
+    if (!url) { toast('请输入要打开的网页链接', 'err'); return; }
+    btnBusy($('#sniffOpen'), true, '打开中…');
+    try {
+      const s = await api.sniffOpen(url);
+      state.sniff = { ...state.sniff, ...s };
+      renderSniff();
+      sniffLog('已打开：' + url, 'ok');
+      $('#sniffComicTitle').value = '';
+      $('#sniffChapterTitle').value = '';
+      try { await sniffInspect(true); } catch (e) { /* inspect failure reported on demand */ }
+    } catch (e) {
+      sniffLog('打开失败：' + e.message, 'err');
+      toast(e.message, 'err', 5000);
+    } finally { btnBusy($('#sniffOpen'), false, '打开网页'); }
+  }
+  async function sniffSaveCurrent() {
+    const downloadDir = (state.config && state.config.downloadDir) || '';
+    if (!downloadDir) { toast('请先在设置中填写默认下载目录', 'err'); return; }
+    const payload = {
+      downloadDir,
+      comicTitle: $('#sniffComicTitle').value.trim(),
+      chapterTitle: $('#sniffChapterTitle').value.trim(),
+    };
+    const auto = $('#sniffAutoMode').checked;
+    btnBusy($('#sniffSave'), true, auto ? '自动捕获中…' : '保存中…');
+    if (auto) { $('#sniffStop').style.display = ''; state.sniff.busy = true; renderSniff(); sniffLog('开始自动翻章捕获（沿页面「下一章」链接连续保存）…'); }
+    try {
+      if (auto) {
+        const r = await api.sniffAuto({ ...payload, maxChapters: 200 });
+        if (r.error) {
+          sniffLog('自动捕获停止：' + r.error, 'err');
+          toast('自动捕获失败：' + r.error, 'err', 5000);
+        } else {
+          sniffLog(`自动捕获结束：共保存 ${r.savedCount} 章` + (r.reason ? `（${r.reason}）` : ''), r.savedCount ? 'ok' : 'warn');
+          toast(`自动捕获完成，共保存 ${r.savedCount} 章`, r.savedCount ? 'ok' : 'err');
+        }
+      } else {
+        const r = await api.sniffSave(payload);
+        const miss = (r.missingPages || []).length;
+        sniffLog(`已保存《${r.comicTitle}》· ${r.chapterTitle}：${r.pages}/${r.expected} 张` + (miss ? `（缺 ${miss} 张）` : '') + ` → ${r.bookDir}`, miss ? 'warn' : 'ok');
+        toast(`已保存章节：${r.pages} 张图片`, 'ok');
+      }
+      await refreshManager(true);
+    } catch (e) {
+      sniffLog((auto ? '自动捕获失败：' : '保存失败：') + e.message, 'err');
+      toast(e.message, 'err', 5000);
+    } finally {
+      state.sniff.busy = false;
+      $('#sniffStop').style.display = 'none';
+      btnBusy($('#sniffSave'), false, '保存当前页为章节');
+      renderSniff();
+    }
+  }
+  function onSniffEvent(evt) {
+    if (!evt) return;
+    if (evt.type === 'state') {
+      state.sniff.open = !!evt.open;
+      state.sniff.busy = !!evt.busy;
+      state.sniff.pageUrl = evt.pageUrl || '';
+      state.sniff.title = evt.title || '';
+      state.sniff.capturedCount = evt.capturedCount || 0;
+      renderSniff();
+    } else if (evt.type === 'closed') {
+      state.sniff.open = false;
+      state.sniff.busy = false;
+      renderSniff();
+      sniffLog('嗅探窗口已关闭', 'warn');
+    } else if (evt.type === 'save-progress') {
+      const el = $('#sniffPreview');
+      if (el) el.textContent = `正在下载图片 ${evt.done}/${evt.total}…`;
+    } else if (evt.type === 'auto-progress') {
+      sniffLog(`✓ 第 ${evt.savedCount} 章 ${evt.chapterTitle}：${evt.pages} 张` + (evt.missing ? `（缺 ${evt.missing} 张）` : ''), evt.missing ? 'warn' : 'ok');
+    }
+  }
+
+/* ---------------- settings ---------------- */
   function fillSettings() {
     const c = state.config;
     $('#setProxy').value = c.proxy || '';
@@ -922,6 +1043,7 @@
       const nav = b.dataset.nav;
       switchView(nav);
       if (nav === 'manager') refreshManager(true);
+      if (nav === 'sniff') sniffRefreshState();
     }));
     $('#rankRefresh').addEventListener('click', () => loadRank());
     $('#rankPeriod').addEventListener('change', () => loadRank());
@@ -1124,6 +1246,14 @@
       if (btn) api.reveal(btn.dataset.reveal).catch(() => {});
     });
 
+    // sniff
+    $('#sniffOpen').addEventListener('click', sniffOpen);
+    $('#sniffUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') sniffOpen(); });
+    $('#sniffClose').addEventListener('click', async () => { try { await api.sniffClose(); } catch (e) { /* ignore */ } });
+    $('#sniffInspect').addEventListener('click', () => { sniffInspect(false).catch(() => {}); });
+    $('#sniffSave').addEventListener('click', sniffSaveCurrent);
+    $('#sniffStop').addEventListener('click', async () => { try { await api.sniffStop(); sniffLog('已请求停止自动捕获…', 'warn'); } catch (e) { /* ignore */ } });
+
     // settings
     $('#saveSettings').addEventListener('click', saveSettings);
     $('#testConn').addEventListener('click', testConnection);
@@ -1142,7 +1272,9 @@
     api.onAppLog(appendAppLog);
     api.onDownloadEvent(onDownloadEvent);
     api.onExportEvent(onExportEvent);
+    api.onSniffEvent(onSniffEvent);
     bindEvents();
+    renderSniff();
     fillSettings();
     setSideBrowser('未连接');
     loadRank();

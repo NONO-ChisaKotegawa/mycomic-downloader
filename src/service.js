@@ -12,7 +12,7 @@ class ComicService {
   constructor(session, log, options = {}) {
     this.session = session;
     this.log = log || (() => {});
-    this.registry = options.registry || createDefaultRegistry({ session, log: this.log });
+    this.registry = options.registry || createDefaultRegistry({ session, log: this.log, dataDir: options.dataDir });
   }
 
   get defaultSourceId() {
@@ -64,7 +64,15 @@ class ComicService {
    * @returns {{type:'comic'|'chapter'|'rank'|'list', id?:number, url:string, q?:string, sourceId:string}}
    */
   _enrich(src, result) {
-    return { ...result, sourceId: src.id, sourceName: src.name };
+    const sid = (result && result.sourceId) || src.id;
+    const sname = (result && result.sourceName) || (String(sid).startsWith('generic:') ? String(sid).slice(8) : src.name);
+    return { ...result, sourceId: sid, sourceName: sname };
+  }
+
+  /** 记住通用解析/嗅探遇到的图片域名，供图片白名单与 Referer 使用。 */
+  rememberImageHosts(urls, pageUrl) {
+    const fallback = this.registry._fallback;
+    if (fallback && typeof fallback.rememberImageHosts === 'function') fallback.rememberImageHosts(urls, pageUrl);
   }
 
   resolve(input, options = {}) {

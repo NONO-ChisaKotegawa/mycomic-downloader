@@ -276,9 +276,8 @@ async function testSources() {
   ok('服务解析作品链接并附带 sourceId', resolved.type === 'comic' && resolved.id === 1 && resolved.sourceId === 'mycomic');
   const kw = svc.resolve('海賊王');
   ok('服务将关键词交给默认站点搜索', kw.type === 'list' && kw.sourceId === 'mycomic' && /[?&]q=/.test(kw.url));
-  let unknownErr = '';
-  try { svc.resolve('https://example.com/comics/1'); } catch (e) { unknownErr = e.message; }
-  ok('服务拒绝未注册站点的链接', /尚未支援/.test(unknownErr));
+  const unknown = svc.resolve('https://example.com/comics/1');
+  ok('未注册站点链接回退到通用解析', unknown.type === 'auto' && unknown.sourceId === 'generic:example.com' && unknown.id === 'https://example.com/comics/1' && unknown.sourceName === 'example.com', JSON.stringify(unknown));
   const rank = await svc.rank({ period: 'week' });
   ok('服务排行榜委托适配器并附带 sourceId', rank.items.length === 50 && rank.sourceId === 'mycomic' && /sort=-week/.test(session.calls[session.calls.length - 1]));
   const list = await svc.list({ q: '海賊王' });
@@ -367,6 +366,77 @@ async function testMoreSources() {
   ok('新站点图片请求头使用站点 Referer', dReq.headers.Referer === 'https://dogemanga.com/' && cReq.headers.Referer === 'https://copy4000.com/');
 }
 
+
+async function testGeneric() {
+  section('通用解析（阶段 A）与嗅探核心（阶段 B）');
+  const G = require('../src/sources/generic');
+  const { normalizeSniffCandidates, pickNextChapterUrl } = require('../src/sniffer-core');
+  const detailUrl = 'https://example-manga.test/comic/42';
+  const chapterUrl = 'https://example-manga.test/comic/42/chapter/2';
+  const detailHtml = fx('generic_detail.html');
+  const chapterHtml = fx('generic_chapter.html');
+
+  const da = G.analyzePage(detailHtml, detailUrl);
+  ok('通用解析：作品页分类为 detail', da.kind === 'detail' && da.chapterLinks.length === 3, JSON.stringify({ kind: da.kind, links: da.chapterLinks.map((l) => l.title) }));
+  const gd = G.parseGenericDetail(detailHtml, detailUrl, da);
+  ok('通用解析：作品标题/封面/作者/简介', gd.title === '示例作品' && gd.cover === 'https://img.example-manga.test/covers/42.jpg' && gd.author === '作者甲' && gd.description === '示例简介文本' && gd.generic === true, JSON.stringify({ t: gd.title, c: gd.cover, a: gd.author }));
+  ok('通用解析：章节按 DOM 顺序绝对化并去噪', gd.chapterCount === 3 && gd.chapters.map((c) => c.title).join(',') === '第3话,第2话,第1话' && gd.chapters.every((c) => c.id.startsWith('https://example-manga.test/comic/42/chapter/') && c.available), gd.chapters.map((c) => c.id).join(' | '));
+
+  const ca = G.analyzePage(chapterHtml, chapterUrl);
+  ok('通用解析：章节页分类为 chapter', ca.kind === 'chapter', ca.kind);
+  const gc = G.parseGenericChapter(chapterHtml, chapterUrl, ca);
+  ok('通用解析：章节图片提取与噪图过滤', gc.pageCount === 4 && gc.images.map((i) => i.index).join(',') === '1,2,3,4' && gc.images[0].url === 'https://example-manga.test/images/ch/42/2/001.jpg' && gc.images[1].url === 'https://example-manga.test/images/ch/42/2/002.jpg' && gc.images[2].url === 'https://example-manga.test/images/ch/42/2/003.jpg' && gc.images[3].url === 'https://cdn2.example-manga.test/pages/a/004.webp' && gc.images[3].ext === 'webp', JSON.stringify(gc.images.map((i) => i.url)));
+  ok('通用解析：未识别页面返回空分类', G.analyzePage(fx('generic_unknown.html'), 'https://example-manga.test/blank').kind === '');
+
+  const fetched = [];
+  const mockSession = { async fetchHtml(url) {
+    fetched.push(url);
+    if (url === detailUrl) return { html: detailHtml, finalUrl: detailUrl };
+    if (url === chapterUrl) return { html: chapterHtml, finalUrl: chapterUrl };
+    if (url === 'https://example-manga.test/comic/42/chapter/1') return { html: fx('generic_unknown.html'), finalUrl: url };
+    throw new Error('unexpected: ' + url);
+  } };
+  const tmpDir = path.join(os.tmpdir(), 'mycomic-generic-test-' + Date.now());
+  const adapter = G.createGenericAdapter({ session: mockSession, dataDir: tmpDir });
+  const d2 = await adapter.detail(detailUrl);
+  ok('通用解析：detail 返回规范化结构', d2.id === detailUrl && d2.url === detailUrl && d2.title === '示例作品' && d2.chapterCount === 3 && d2.sourceId === 'generic:example-manga.test' && d2.sourceName === 'example-manga.test', JSON.stringify({ id: d2.id, sid: d2.sourceId }));
+  const c2 = await adapter.chapter(d2.chapters[1].id);
+  ok('通用解析：chapter 取章节图片', c2.pageCount === 4 && c2.chapterId === chapterUrl && c2.sourceId === 'generic:example-manga.test');
+  ok('通用解析：记录封面与图片域名白名单', adapter.isAllowedImageUrl('https://img.example-manga.test/covers/42.jpg') && adapter.isAllowedImageUrl('https://cdn2.example-manga.test/pages/a/004.webp') && !adapter.isAllowedImageUrl('https://evil.test/x.jpg'));
+  const req = adapter.imageRequest('https://cdn2.example-manga.test/pages/a/004.webp');
+  ok('通用解析：图片请求附带站点 Referer', req.headers.Referer === 'https://example-manga.test/', JSON.stringify(req.headers));
+  ok('通用解析：域名白名单持久化到数据目录', fs.existsSync(path.join(tmpDir, 'generic-hosts.json')));
+  const adapter2 = G.createGenericAdapter({ session: mockSession, dataDir: tmpDir });
+  ok('通用解析：重启后仍放行已记录域名', adapter2.isAllowedImageUrl('https://cdn2.example-manga.test/pages/a/004.webp') && adapter2.imageRequest('https://cdn2.example-manga.test/x.jpg').headers.Referer === 'https://example-manga.test/');
+
+  // 直接粘贴章节页链接：detail 包装为单章作品
+  const d3 = await adapter.detail(chapterUrl);
+  ok('通用解析：章节链接也可直接打开', d3.chapterCount === 1 && d3.chapters[0].id === chapterUrl && d3.chapters[0].title === '第2话' && d3.sourceId === 'generic:example-manga.test', JSON.stringify(d3.chapters));
+  let failMsg = '';
+  try { await adapter.detail('https://example-manga.test/comic/42/chapter/1'); } catch (e) { failMsg = e.message; }
+  ok('通用解析：无法识别时给出明确错误', /未能.*识别|嗅探阅读/.test(failMsg), failMsg);
+
+  const svc = new ComicService(mockSession, () => {}, { dataDir: tmpDir });
+  const r1 = svc.resolve(detailUrl);
+  ok('回退路由：未知站点链接解析为 auto 并带 generic:host', r1.type === 'auto' && r1.id === detailUrl && r1.sourceId === 'generic:example-manga.test' && r1.sourceName === 'example-manga.test', JSON.stringify(r1));
+  const det = await svc.detail(detailUrl, { sourceId: 'generic:example-manga.test' });
+  ok('回退路由：detail 经服务补充来源并可取图', det.title === '示例作品' && det.sourceId === 'generic:example-manga.test' && svc.isAllowedImageUrl('https://img.example-manga.test/covers/42.jpg'));
+  const ch = await svc.chapter(chapterUrl, { sourceId: 'generic:example-manga.test' });
+  ok('回退路由：chapter 经服务返回图片并保持 sourceId', ch.pageCount === 4 && ch.sourceId === 'generic:example-manga.test' && ch.sourceName === 'example-manga.test');
+  ok('回退路由：listSources 仍只列专用站点', svc.listSources().length === 4);
+
+  // 嗅探核心
+  const sniffed = normalizeSniffCandidates(
+    [{ src: 'https://x.test/reader/1.jpg', w: 800, h: 1200 }, { src: 'https://x.test/img/logo.png', w: 100, h: 40 }, { src: 'https://x.test/reader/2.jpg', w: 0, h: 0 }, { src: 'blob:https://x.test/abc', w: 900, h: 1200 }],
+    ['https://x.test/reader/1.jpg', 'https://x.test/reader/3.webp', 'https://x.test/ads/banner.jpg'],
+    chapterUrl,
+  );
+  ok('嗅探核心：DOM 顺序 + 网络补充 + 过滤小图/blob/广告', sniffed.map((i) => i.url).join('|') === 'https://x.test/reader/1.jpg|https://x.test/reader/2.jpg|https://x.test/reader/3.webp' && sniffed[2].ext === 'webp', sniffed.map((i) => i.url).join('|'));
+  ok('嗅探核心：下一章链接识别', pickNextChapterUrl(chapterHtml, chapterUrl) === 'https://example-manga.test/comic/42/chapter/3', pickNextChapterUrl(chapterHtml, chapterUrl));
+  ok('嗅探核心：无下一章时返回空', pickNextChapterUrl(detailHtml, detailUrl) === '' && pickNextChapterUrl(chapterHtml.replace('下一话', '返回目录').replace('/comic/42/chapter/3', '/comic/42'), chapterUrl) === '', pickNextChapterUrl(chapterHtml.replace('下一话', '返回目录'), chapterUrl));
+  ok('嗅探核心：rel=next 优先', pickNextChapterUrl('<a href="/a/1">上一话</a><a rel="next" href="/a/3">继续</a><a href="/a/4">下一话</a>', 'https://example-manga.test/a/2') === 'https://example-manga.test/a/3');
+}
+
 (async () => {
   await testParsers();
   testTemplate();
@@ -374,5 +444,6 @@ async function testMoreSources() {
   await testLibrary();
   await testSources();
   await testMoreSources();
+  await testGeneric();
   console.log('\n' + passed + ' 项通过' + (process.exitCode ? '，存在失败项' : '，全部通过'));
 })().catch((e) => { console.error('TEST ERROR', e); process.exit(1); });
