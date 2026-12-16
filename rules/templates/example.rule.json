@@ -1,0 +1,41 @@
+{
+  "id": "example-site",
+  "name": "示例漫画站",
+  "version": 1,
+  "domains": ["example-manga.test", "m.example-manga.test"],
+  "imageHosts": ["img.example-manga.test", "cdn.example-manga.test"],
+  "referer": "https://example-manga.test/",
+  "comic": {
+    "urlPattern": "/comic/\\d+",
+    "title": ["meta[property='og:title']@content", "h1"],
+    "cover": ["meta[property='og:image']@content", ".cover img@src"],
+    "author": ["meta[name='author']@content", ".author"],
+    "description": ["meta[name='description']@content", ".summary"],
+    "status": [".status"],
+    "tags": [".tags a"],
+    "chapters": {
+      "selector": ".chapter-list a",
+      "title": "@text",
+      "url": "@href",
+      "group": "章节",
+      "reverse": false,
+      "filter": {
+        "urlRegex": "/chapter/\\d+",
+        "textRegex": "第\\s*\\d+\\s*话"
+      }
+    }
+  },
+  "chapter": {
+    "urlPattern": "/comic/\\d+/chapter/\\d+",
+    "title": [".chapter-title", "h1", "meta[property='og:title']@content"],
+    "comicTitle": [".comic-title"],
+    "images": {
+      "selector": ".reader img",
+      "url": ["@data-original", "@data-src", "@src", "@srcset"],
+      "excludeUrlRegex": "logo|avatar|banner|ads",
+      "minWidth": 0,
+      "minHeight": 0,
+      "useDefaultFilters": true
+    }
+  }
+}

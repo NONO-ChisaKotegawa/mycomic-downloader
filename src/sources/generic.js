@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const cheerio = require('cheerio');
 const { isHttpUrl, looksLikeUrl } = require('./contract');
+const { parseRuleDetail, parseRuleChapter, chooseRuleKind, ruleReferer } = require('../rules/engine');
 
 const CHAPTER_TEXT_RE = /第\s*[0-9０-９零〇一二三四五六七八九十百千两]+\s*[话話回集卷章頁页节節幕篇部]|^(?:chapter|chap|ch|episode|ep|vol|volume)\s*[._-]?\s*\d+|^\d+(?:\.\d+)?$/i;
 const CHAPTER_HREF_RE = /(?:chapter|chapters|episode|chap[-_/]|ch[-_/]\d|read[-_/]|chapterid=|chapid=)/i;
@@ -337,6 +338,7 @@ class GenericAdapter {
     this.session = context.session || null;
     this.log = context.log || (() => {});
     this.dataDir = context.dataDir || '';
+    this.ruleStore = context.rules || null;
     this.id = 'generic';
     this.name = '通用解析';
     this.baseUrl = 'https://generic.invalid';
@@ -374,10 +376,13 @@ class GenericAdapter {
     } catch (e) { /* ignore persistence errors */ }
   }
 
-  rememberImageHosts(urls, pageUrl) {
+  rememberImageHosts(urls, pageUrl, refererOrigin) {
     let origin = '';
     let pageHost = '';
     try { const u = new URL(pageUrl); origin = u.origin; pageHost = u.hostname.toLowerCase(); } catch (e) { return; }
+    if (refererOrigin) {
+      try { const r = new URL(refererOrigin); if (/^https?:$/.test(r.protocol)) origin = r.origin; } catch (e) { /* ignore */ }
+    }
     if (!origin) return;
     let changed = false;
     const add = (host) => {
@@ -394,6 +399,17 @@ class GenericAdapter {
       } catch (e) { /* ignore */ }
     }
     if (changed) this._saveHosts();
+  }
+
+  _rulesFor(url) {
+    if (!this.ruleStore || typeof this.ruleStore.match !== 'function') return [];
+    try { return this.ruleStore.match(url); } catch (e) { return []; }
+  }
+
+  clearCache() { this._cache.clear(); }
+
+  _ruleHostSeeds(rule) {
+    return (rule && Array.isArray(rule.imageHosts) ? rule.imageHosts : []).map((h) => `https://${String(h).replace(/^[.]+/, '')}/`);
   }
 
   matches(input) {
@@ -431,6 +447,40 @@ class GenericAdapter {
     const { html, finalUrl } = await this._fetch(url);
     const pageUrl = normalizeUrl(finalUrl || url);
     const a = analyzePage(html, pageUrl);
+
+    // 1) 声明式规则包优先
+    for (const rule of this._rulesFor(pageUrl)) {
+      const pref = chooseRuleKind(rule, pageUrl, a.kind);
+      const kinds = [];
+      if (rule.comic) kinds.push('comic');
+      if (rule.chapter) kinds.push('chapter');
+      kinds.sort((x, y) => (x === pref ? 0 : 1) - (y === pref ? 0 : 1));
+      for (const kind of kinds) {
+        if (kind === 'chapter') {
+          const ch = parseRuleChapter(rule, html, pageUrl, a);
+          if (ch.images.length) {
+            this.rememberImageHosts([...ch.images.map((im) => im.url), ...this._ruleHostSeeds(rule)], pageUrl, ruleReferer(rule, pageUrl));
+            this._store(pageUrl, 'chapter', ch);
+            const detail = detailFromChapter(ch, pageUrl);
+            detail.ruleId = rule.id;
+            this._store(url, 'detail', detail);
+            this.log(`[通用解析] 命中规则 ${rule.id}（章节页）`);
+            return detail;
+          }
+        } else {
+          const d = parseRuleDetail(rule, html, pageUrl, a);
+          if (d.chapters.length) {
+            this.rememberImageHosts([...(d.cover ? [d.cover] : []), ...this._ruleHostSeeds(rule)], pageUrl, ruleReferer(rule, pageUrl));
+            this._store(url, 'detail', d);
+            if (pageUrl !== url) this._store(pageUrl, 'detail', d);
+            this.log(`[通用解析] 命中规则 ${rule.id}（作品页，${d.chapters.length} 章）`);
+            return d;
+          }
+        }
+      }
+    }
+
+    // 2) 通用启发式回退
     if (a.kind === 'chapter') {
       const chapter = parseGenericChapter(html, pageUrl, a);
       this.rememberImageHosts(chapter.images.map((im) => im.url), pageUrl);
@@ -441,6 +491,7 @@ class GenericAdapter {
     }
     if (a.kind === 'detail') {
       const detail = parseGenericDetail(html, pageUrl, a);
+      this.rememberImageHosts(detail.cover ? [detail.cover] : [], pageUrl);
       this._store(url, 'detail', detail);
       if (pageUrl !== url) this._store(pageUrl, 'detail', detail);
       return detail;
@@ -455,6 +506,16 @@ class GenericAdapter {
     const { html, finalUrl } = await this._fetch(url);
     const pageUrl = normalizeUrl(finalUrl || url);
     const a = analyzePage(html, pageUrl);
+    for (const rule of this._rulesFor(pageUrl)) {
+      if (!rule.chapter) continue;
+      const ch = parseRuleChapter(rule, html, pageUrl, a);
+      if (!ch.images.length) continue;
+      this.rememberImageHosts([...ch.images.map((im) => im.url), ...this._ruleHostSeeds(rule)], pageUrl, ruleReferer(rule, pageUrl));
+      this._store(url, 'chapter', ch);
+      if (pageUrl !== url) this._store(pageUrl, 'chapter', ch);
+      this.log(`[通用解析] 命中规则 ${rule.id}（章节页，${ch.images.length} 张图）`);
+      return ch;
+    }
     if (a.kind !== 'chapter') throw new Error('该链接不是可识别的章节图片页');
     const chapter = parseGenericChapter(html, pageUrl, a);
     if (!chapter.images.length) throw new Error('该章节页没有找到可下载的漫画图片');

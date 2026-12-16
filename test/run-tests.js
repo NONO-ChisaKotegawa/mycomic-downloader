@@ -437,6 +437,140 @@ async function testGeneric() {
   ok('嗅探核心：rel=next 优先', pickNextChapterUrl('<a href="/a/1">上一话</a><a rel="next" href="/a/3">继续</a><a href="/a/4">下一话</a>', 'https://example-manga.test/a/2') === 'https://example-manga.test/a/3');
 }
 
+
+async function testRules() {
+  section('声明式规则包（阶段 C）');
+  const E = require('../src/rules/engine');
+  const R = require('../src/rules/store');
+  const G = require('../src/sources/generic');
+  const tpl = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'rules', 'templates', 'example.rule.json'), 'utf8'));
+  ok('规则校验：示例模板通过', E.validateRule(tpl).id === 'example-site');
+  let bad = '';
+  try { E.validateRule({ id: 'bad id!', name: 'x', domains: ['a.test'], chapter: { images: {} } }); } catch (e) { bad = e.message; }
+  ok('规则校验：拒绝非法 id', /id 无效/.test(bad), bad);
+  bad = '';
+  try { E.validateRule({ id: 'no-domain', name: 'x', domains: [], chapter: { images: {} } }); } catch (e) { bad = e.message; }
+  ok('规则校验：拒绝空域名', /domains/.test(bad), bad);
+  bad = '';
+  try { E.validateRule({ id: 'bad-re', name: 'x', domains: ['a.test'], comic: { chapters: { selector: 'a', filter: { urlRegex: '(' } } } }); } catch (e) { bad = e.message; }
+  ok('规则校验：拒绝无效正则', /正则无效/.test(bad), bad);
+  bad = '';
+  try { E.validateRule({ id: 'no-sections', name: 'x', domains: ['a.test'] }); } catch (e) { bad = e.message; }
+  ok('规则校验：至少需要作品页或章节页其一', /至少需要/.test(bad), bad);
+
+  const rule = {
+    id: 'rule-site', name: '规则测试站', version: 1, domains: ['rule.test'], imageHosts: ['img.rule.test'], referer: 'https://www.rule.test/',
+    comic: {
+      urlPattern: '/r/\\d+$',
+      title: ['.book-name'], cover: ['#main-cover@data-cover'], author: ['.author-box'], description: ['.intro'], tags: ['.tag-list a'],
+      chapters: { selector: '.eps a.ep', title: '@text', url: '@href', group: '话', filter: { urlRegex: '/r/\\d+/\\d+$' } },
+    },
+    chapter: {
+      urlPattern: '/r/\\d+/\\d+$', title: ['.ep-title'], comicTitle: ['.book-name'],
+      images: { selector: '.reader img', url: ['@data-original', '@src'], excludeUrlRegex: 'sprite', minWidth: 100 },
+    },
+  };
+  const ruleDetailHtml = `<html><head><title>规则测试作品 - 规则站</title><meta property="og:description" content="不应用这个简介"></head><body>
+    <h1 class="book-name">规则测试作品</h1><div class="author-box">作者乙</div>
+    <img id="main-cover" data-cover="https://img.rule.test/c/9.jpg">
+    <div class="tag-list"><a>标签A</a><a>标签B</a></div><p class="intro">规则简介</p>
+    <ul class="eps"><li><a class="ep" href="/r/9/3">第3话 暫缺</a></li><li><a class="ep" href="/r/9/2">第2话</a></li><li><a class="ep" href="/r/9/1">第1话</a></li><li><a class="ep" href="/about">关于</a></li></ul>
+  </body></html>`;
+  const ruleChapterHtml = `<html><head><title>第2话 - 规则测试作品</title></head><body>
+    <h2 class="ep-title">第2话</h2><span class="book-name">规则测试作品</span>
+    <div class="reader">
+      <img data-original="/img/2/1.jpg" width="800" height="1200">
+      <img src="/img/2/2.jpg" width="90" height="90">
+      <img src="https://img.rule.test/2/3.webp">
+      <img src="/img/2/sprite.png">
+      <img src="/img/2/4.jpg">
+    </div></body></html>`;
+  const baseUrl = 'https://rule.test/r/9';
+  const chapterUrl = 'https://rule.test/r/9/2';
+  const rd = E.parseRuleDetail(rule, ruleDetailHtml, baseUrl);
+  ok('规则解析：作品标题/封面/作者/简介/标签按规则覆盖', rd.title === '规则测试作品' && rd.cover === 'https://img.rule.test/c/9.jpg' && rd.author === '作者乙' && rd.description === '规则简介' && rd.tags.join(',') === '标签A,标签B' && rd.sourceName === '规则测试站' && rd.ruleId === 'rule-site', JSON.stringify({ t: rd.title, c: rd.cover, a: rd.author, d: rd.description, tags: rd.tags }));
+  ok('规则解析：章节选择器过滤与暂缺标记', rd.chapters.length === 3 && rd.chapters.map((c) => c.title).join(',') === '第3话 暫缺,第2话,第1话' && rd.chapters[0].available === false && rd.chapters[1].available === true && rd.chapters[1].id === chapterUrl, JSON.stringify(rd.chapters));
+  const rc = E.parseRuleChapter(rule, ruleChapterHtml, chapterUrl);
+  ok('规则解析：图片属性顺序/正则排除/最小宽度', rc.pageCount === 3 && rc.images.map((i) => i.url).join('|') === 'https://rule.test/img/2/1.jpg|https://img.rule.test/2/3.webp|https://rule.test/img/2/4.jpg' && rc.images[0].width === 800 && rc.images[1].ext === 'webp' && rc.chapterTitle === '第2话' && rc.comicTitle === '规则测试作品' && rc.ruleId === 'rule-site', JSON.stringify(rc.images));
+  ok('规则类型判定：URL 模式优先', E.chooseRuleKind(rule, baseUrl, 'chapter') === 'comic' && E.chooseRuleKind(rule, chapterUrl, 'detail') === 'chapter');
+
+  const tmpRoot = path.join(os.tmpdir(), 'mycomic-rules-test-' + Date.now());
+  const userDir = path.join(tmpRoot, 'userrules');
+  const dataDir = path.join(tmpRoot, 'userdata');
+  fs.mkdirSync(userDir, { recursive: true });
+  const builtinDir = path.join(__dirname, '..', 'rules');
+  const store = new R.RuleStore({ builtinDir, userDir, log: () => {} });
+  ok('规则仓库：内置目录无有效规则且无解析错误', store.list().length === 0 && store.errors.length === 0, JSON.stringify(store.errors));
+  const imp = store.importPayload({ rules: [rule, { id: 'broken-rule' }] });
+  ok('规则仓库：导入有效规则并报告无效项', imp.imported.length === 1 && imp.imported[0].id === 'rule-site' && imp.errors.length === 1 && store.list()[0].origin === 'user', JSON.stringify({ imported: imp.imported, errors: imp.errors }));
+  ok('规则仓库：按域名后缀匹配规则', store.match('https://rule.test/r/9').length === 1 && store.match('https://m.rule.test/r/9').length === 1 && store.match('https://other.test/r/9').length === 0);
+  // 用户规则覆盖内置同名规则
+  const dupBuiltinDir = path.join(tmpRoot, 'builtin');
+  fs.mkdirSync(dupBuiltinDir, { recursive: true });
+  fs.writeFileSync(path.join(dupBuiltinDir, 'dup.json'), JSON.stringify({ ...rule, id: 'dup-site', name: '内置版本', domains: ['dup.test'] }));
+  const storeDup = new R.RuleStore({ builtinDir: dupBuiltinDir, userDir: path.join(tmpRoot, 'user2'), log: () => {} });
+  storeDup.importPayload({ ...rule, id: 'dup-site', name: '用户版本', domains: ['dup.test'] });
+  const dupEntry = storeDup.list().find((r) => r.id === 'dup-site');
+  ok('规则仓库：用户规则优先于内置同名规则', dupEntry && dupEntry.name === '用户版本' && dupEntry.origin === 'user' && storeDup.list().length === 1, JSON.stringify(storeDup.list()));
+
+  // 接入通用适配器的规则优先与回退
+  const mockSession = { async fetchHtml(url) {
+    if (url === baseUrl) return { html: ruleDetailHtml, finalUrl: url };
+    if (url === chapterUrl) return { html: ruleChapterHtml, finalUrl: url };
+    if (url === 'https://rule.test/r/7') return { html: '<html><head><title>回退作品 - 站</title><meta property="og:title" content="回退作品"></head><body><h1>回退作品</h1><div class="chapter-list"><a href="/r/7/1">第1话</a><a href="/r/7/2">第2话</a></div></body></html>', finalUrl: url };
+    if (url === 'https://other.test/blank') return { html: fx('generic_unknown.html'), finalUrl: url };
+    throw new Error('unexpected: ' + url);
+  } };
+  const brokenRule = { id: 'broken-fallback', name: '失效规则站', domains: ['rule.test'], comic: { chapters: { selector: '.never-match' } } };
+  store.importPayload(brokenRule);
+  const adapter = G.createGenericAdapter({ session: mockSession, dataDir: dataDir, rules: store });
+  const dRule = await adapter.detail(baseUrl);
+  ok('规则接入：命中规则时使用规则解析', dRule.ruleId === 'rule-site' && dRule.chapters.length === 3 && dRule.author === '作者乙' && adapter.isAllowedImageUrl('https://img.rule.test/c/9.jpg'), JSON.stringify({ id: dRule.ruleId, n: dRule.chapters.length }));
+  const cRule = await adapter.chapter(chapterUrl);
+  ok('规则接入：章节图片与规则 Referer 生效', cRule.ruleId === 'rule-site' && cRule.pageCount === 3 && adapter.imageRequest('https://img.rule.test/2/3.webp').headers.Referer === 'https://www.rule.test/', JSON.stringify(adapter.imageRequest('https://img.rule.test/2/3.webp')));
+  // 规则命中但选择器失配 -> 回退启发式
+  const dFallback = await adapter.detail('https://rule.test/r/7');
+  ok('规则接入：规则解析失败时回退通用启发式', !dFallback.ruleId && dFallback.title === '回退作品' && dFallback.chapters.length === 2, JSON.stringify({ title: dFallback.title, n: dFallback.chapters.length, rid: dFallback.ruleId }));
+  const svc = new ComicService(mockSession, () => {}, { dataDir, rules: store });
+  const rAuto = svc.resolve(baseUrl);
+  const sDetail = await svc.detail(baseUrl, { sourceId: rAuto.sourceId });
+  ok('规则接入：服务路由到 generic:host 并命中规则', rAuto.type === 'auto' && rAuto.sourceId === 'generic:rule.test' && sDetail.ruleId === 'rule-site' && svc.clearGenericCache() === undefined, JSON.stringify({ sid: sDetail.sourceId, rid: sDetail.ruleId }));
+  const removed = store.removeUserRule('rule-site');
+  ok('规则仓库：用户规则可删除且缓存清理后不再命中', removed.rules.every((r) => r.id !== 'rule-site'), JSON.stringify(removed.rules.map((r) => r.id)));
+  adapter.clearCache();
+  const afterRemove = await adapter.detail(baseUrl);
+  ok('规则仓库：删除后回退启发式或规则列表不再包含该规则', afterRemove.ruleId === undefined || afterRemove.ruleId !== 'rule-site', JSON.stringify({ rid: afterRemove.ruleId, n: afterRemove.chapters && afterRemove.chapters.length }));
+  let rmErr = '';
+  try { store.removeUserRule('rule-site'); } catch (e) { rmErr = e.message; }
+  ok('规则仓库：删除不存在的规则报错', /未找到/.test(rmErr), rmErr);
+
+  // 远程更新（本地 HTTP 服务）
+  const http = require('http');
+  const remotePack = { name: 'remote-test', version: 2, updatedAt: '2026-12-16', rules: [{ ...rule, id: 'remote-site', name: '远程规则站', domains: ['remote.test'] }, { id: 'bad remote', name: '无效' }] };
+  const server = http.createServer((req, res) => {
+    if (req.url === '/pack.json') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(remotePack)); }
+    else { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found'); }
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const srvBase = 'http://127.0.0.1:' + server.address().port;
+  try {
+    const remoteStore = new R.RuleStore({ builtinDir: path.join(tmpRoot, 'none'), userDir: path.join(tmpRoot, 'user3'), log: () => {} });
+    const up = await remoteStore.updateRemote({ url: srvBase + '/pack.json', proxy: '' });
+    ok('远程规则更新：拉取并筛选有效规则', up.total === 2 && up.valid === 1 && up.errors.length === 1 && up.rules.length === 1 && up.rules[0].id === 'remote-site' && up.rules[0].origin === 'remote', JSON.stringify({ t: up.total, v: up.valid, e: up.errors.length, r: up.rules }));
+    ok('远程规则更新：规则包持久化并匹配域名', fs.existsSync(path.join(tmpRoot, 'user3', 'remote-pack.json')) && remoteStore.match('https://remote.test/comic/1').some((r) => r.id === 'remote-site'));
+    let nf = '';
+    try { await remoteStore.updateRemote({ url: srvBase + '/missing.json', proxy: '' }); } catch (e) { nf = e.message; }
+    ok('远程规则更新：无法下载时报错', /HTTP 404/.test(nf), nf);
+  } finally { server.close(); }
+
+  // 内置 pack 与规则文件格式错误不阻塞加载
+  const errDir = path.join(tmpRoot, 'errdir');
+  fs.mkdirSync(errDir, { recursive: true });
+  fs.writeFileSync(path.join(errDir, 'bad.json'), '{broken');
+  const storeErr = new R.RuleStore({ builtinDir: path.join(tmpRoot, 'none'), userDir: errDir, log: () => {} });
+  ok('规则仓库：损坏 JSON 记为错误并继续', storeErr.list().length === 0 && storeErr.errors.length === 1 && /JSON/.test(storeErr.errors[0].message), JSON.stringify(storeErr.errors));
+}
+
 (async () => {
   await testParsers();
   testTemplate();
@@ -445,5 +579,6 @@ async function testGeneric() {
   await testSources();
   await testMoreSources();
   await testGeneric();
+  await testRules();
   console.log('\n' + passed + ' 项通过' + (process.exitCode ? '，存在失败项' : '，全部通过'));
 })().catch((e) => { console.error('TEST ERROR', e); process.exit(1); });

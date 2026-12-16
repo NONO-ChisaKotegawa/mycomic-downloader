@@ -32,6 +32,7 @@
     mgrTimer: null,
     mgrRefreshFull: false,
     sniff: { open: false, busy: false, pageUrl: '', title: '', capturedCount: 0 },
+    rules: null,
   };
 
   let toastTimer = null;
@@ -47,7 +48,7 @@
   function switchView(name) {
     $$('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.nav === name));
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
-    if (name === 'settings') { $('#appLog').scrollTop = $('#appLog').scrollHeight; }
+    if (name === 'settings') { $('#appLog').scrollTop = $('#appLog').scrollHeight; loadRules().catch(() => {}); }
   }
   function showDetailView() {
     $$('.nav-btn').forEach((b) => b.classList.remove('active'));
@@ -980,6 +981,62 @@
     }
   }
 
+  /* ---------------- rule packs ---------------- */
+  const RULE_ORIGIN_LABEL = { builtin: '内置', remote: '远程', user: '用户' };
+  function renderRules(sum) {
+    state.rules = sum || state.rules;
+    if (!state.rules) return;
+    const list = $('#rulesList');
+    const summary = $('#rulesSummary');
+    const rules = state.rules.rules || [];
+    const errs = state.rules.errors || [];
+    if (summary) summary.textContent = `已加载 ${rules.length} 条规则` + (errs.length ? `，${errs.length} 条错误` : '');
+    if (!list) return;
+    const items = rules.map((r) => `
+      <div class="rule-item">
+        <div class="rule-main">
+          <div class="rule-title">${esc(r.name)} <span class="muted">(${esc(r.id)})</span> <span class="badge">${esc(RULE_ORIGIN_LABEL[r.origin] || r.origin)}</span></div>
+          <div class="rule-meta">域名：${esc((r.domains || []).join(', '))} · 页面：${esc((r.sections || []).map((x) => (x === 'comic' ? '作品页' : '章节页')).join(' / '))}${r.imageHosts && r.imageHosts.length ? ' · 图片域名：' + esc(r.imageHosts.join(', ')) : ''}</div>
+        </div>
+        ${r.origin === 'user' ? `<button class="btn small" data-rule-remove="${esc(r.id)}">删除</button>` : ''}
+      </div>`).join('');
+    const errHtml = errs.map((e) => `<div class="rule-err">${esc(e.ruleId ? e.ruleId + '：' : '')}${esc(e.message)}${e.file ? '（' + esc(baseName(e.file)) + '）' : ''}</div>`).join('');
+    list.innerHTML = (items || '<div class="rule-empty">暂无规则包。可导入 JSON 规则文件，或在“测试连接”后点击“更新远程规则”。</div>') + errHtml;
+  }
+  async function loadRules() {
+    try { renderRules(await api.rulesList()); }
+    catch (e) { toast('读取规则失败：' + e.message, 'err', 4000); }
+  }
+  async function rulesReload() {
+    btnBusy($('#rulesReload'), true, '加载中…');
+    try { renderRules(await api.rulesReload()); toast('规则已重新加载', 'ok'); }
+    catch (e) { toast(e.message, 'err', 4000); }
+    finally { btnBusy($('#rulesReload'), false, '重新加载'); }
+  }
+  async function rulesImport() {
+    btnBusy($('#rulesImport'), true, '导入中…');
+    try {
+      const res = await api.rulesImport({});
+      if (res.cancelled) return;
+      renderRules(res);
+      toast(`已导入 ${res.imported.length} 条规则` + (res.errors && res.errors.length ? `，${res.errors.length} 条无效` : ''), res.errors && res.errors.length ? '' : 'ok');
+    } catch (e) { toast('导入失败：' + e.message, 'err', 5000); }
+    finally { btnBusy($('#rulesImport'), false, '导入规则文件…'); }
+  }
+  async function rulesUpdateRemote() {
+    const url = $('#ruleSourceUrl').value.trim();
+    btnBusy($('#rulesUpdateRemote'), true, '更新中…');
+    try {
+      await api.setConfig({ ruleSourceUrl: url });
+      state.config = await api.getConfig();
+      const res = await api.rulesUpdateRemote({ url });
+      renderRules(res);
+      const errCount = (res.errors || []).length;
+      toast(`远程规则更新完成：${res.valid}/${res.total} 条有效` + (errCount ? `，${errCount} 条错误` : ''), errCount ? '' : 'ok');
+    } catch (e) { toast('更新失败：' + e.message, 'err', 5000); }
+    finally { btnBusy($('#rulesUpdateRemote'), false, '更新远程规则'); }
+  }
+
 /* ---------------- settings ---------------- */
   function fillSettings() {
     const c = state.config;
@@ -988,6 +1045,7 @@
     $('#detectedBrowser').textContent = c.detectedBrowser ? `当前可用浏览器：${c.detectedBrowser}` : '未检测到 Chrome / Edge，请手动填写浏览器可执行文件路径';
     $('#setDownloadDir').value = c.downloadDir || '';
     $('#setExportDir').value = c.exportDir || '';
+    $('#ruleSourceUrl').value = c.ruleSourceUrl || '';
   }
   async function saveSettings() {
     btnBusy($('#saveSettings'), true, '保存中…');
@@ -1246,6 +1304,19 @@
       if (btn) api.reveal(btn.dataset.reveal).catch(() => {});
     });
 
+    // rules
+    $('#rulesReload').addEventListener('click', rulesReload);
+    $('#rulesImport').addEventListener('click', rulesImport);
+    $('#rulesUpdateRemote').addEventListener('click', rulesUpdateRemote);
+    $('#rulesOpenDir').addEventListener('click', () => api.rulesOpenDir().catch((e) => toast(e.message, 'err')));
+    $('#rulesList').addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-rule-remove]');
+      if (!btn) return;
+      if (!confirm(`删除用户规则 ${btn.dataset.ruleRemove}？`)) return;
+      try { renderRules(await api.rulesRemove(btn.dataset.ruleRemove)); toast('已删除规则', 'ok'); }
+      catch (err) { toast(err.message, 'err', 4000); }
+    });
+
     // sniff
     $('#sniffOpen').addEventListener('click', sniffOpen);
     $('#sniffUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') sniffOpen(); });
@@ -1276,6 +1347,7 @@
     bindEvents();
     renderSniff();
     fillSettings();
+    loadRules();
     setSideBrowser('未连接');
     loadRank();
   }

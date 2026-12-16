@@ -11,6 +11,7 @@ files:
   - preload.js
   - package.json
   - src/**/*
+  - rules/**/*
   - renderer/**/*
   - "!test/**"
   - "!probe/**"

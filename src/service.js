@@ -12,7 +12,7 @@ class ComicService {
   constructor(session, log, options = {}) {
     this.session = session;
     this.log = log || (() => {});
-    this.registry = options.registry || createDefaultRegistry({ session, log: this.log, dataDir: options.dataDir });
+    this.registry = options.registry || createDefaultRegistry({ session, log: this.log, dataDir: options.dataDir, rules: options.rules });
   }
 
   get defaultSourceId() {
@@ -70,9 +70,15 @@ class ComicService {
   }
 
   /** 记住通用解析/嗅探遇到的图片域名，供图片白名单与 Referer 使用。 */
-  rememberImageHosts(urls, pageUrl) {
+  rememberImageHosts(urls, pageUrl, refererOrigin) {
     const fallback = this.registry._fallback;
-    if (fallback && typeof fallback.rememberImageHosts === 'function') fallback.rememberImageHosts(urls, pageUrl);
+    if (fallback && typeof fallback.rememberImageHosts === 'function') fallback.rememberImageHosts(urls, pageUrl, refererOrigin);
+  }
+
+  /** 规则包重新加载后清空通用解析的页面缓存。 */
+  clearGenericCache() {
+    const fallback = this.registry._fallback;
+    if (fallback && typeof fallback.clearCache === 'function') fallback.clearCache();
   }
 
   resolve(input, options = {}) {

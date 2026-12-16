@@ -9,6 +9,7 @@ const { downloadComic, readMeta, bookDirFor, DEFAULT_UA, fetchImageWithRetry } =
 const { exportBook } = require('./src/exporter');
 const { scanLibrary, repairBook } = require('./src/library');
 const { Sniffer } = require('./src/sniffer');
+const { RuleStore, DEFAULT_REMOTE_RULES_URL } = require('./src/rules/store');
 
 const userDataDir = process.env.MYCOMIC_USER_DATA || app.getPath('userData');
 app.setPath('userData', userDataDir);
@@ -20,6 +21,7 @@ let config = null;
 let session = null;
 let service = null;
 let sniffer = null;
+let ruleStore = null;
 const state = { downloading: false, cancel: false, exporting: false, currentTask: null, currentTaskProgress: null, tasks: [] };
 
 function configPath() { return path.join(userDataDir, 'config.json'); }
@@ -33,6 +35,7 @@ function defaultConfig() {
     chapterDirTpl: T.DEFAULT_CHAPTER_DIR_TPL,
     imageNameTpl: T.DEFAULT_IMAGE_NAME_TPL,
     concurrency: 4,
+    ruleSourceUrl: DEFAULT_REMOTE_RULES_URL,
   };
 }
 
@@ -85,6 +88,16 @@ function send(channel, payload) {
 }
 function pushLog(msg) { send('app:log', msg); }
 
+function ensureRuleStore() {
+  if (ruleStore) return ruleStore;
+  ruleStore = new RuleStore({
+    builtinDir: path.join(__dirname, 'rules'),
+    userDir: path.join(userDataDir, 'rules'),
+    log: pushLog,
+  });
+  return ruleStore;
+}
+
 function ensureService(force = false) {
   if (service && !force) return service;
   if (session) { session.close().catch(() => {}); session = null; }
@@ -94,7 +107,7 @@ function ensureService(force = false) {
     executablePath: config.browserPath,
     log: pushLog,
   });
-  service = new ComicService(session, pushLog, { dataDir: userDataDir });
+  service = new ComicService(session, pushLog, { dataDir: userDataDir, rules: ensureRuleStore() });
   return service;
 }
 
@@ -130,10 +143,11 @@ function registerIpc() {
   ipcMain.handle('config:set', wrap(async (patch) => {
     if (!patch || typeof patch !== 'object') return config;
     const prev = { proxy: config.proxy, browserPath: config.browserPath };
-    const allowed = ['proxy', 'browserPath', 'downloadDir', 'exportDir', 'chapterDirTpl', 'imageNameTpl', 'concurrency'];
+    const allowed = ['proxy', 'browserPath', 'downloadDir', 'exportDir', 'chapterDirTpl', 'imageNameTpl', 'concurrency', 'ruleSourceUrl'];
     for (const k of allowed) if (Object.prototype.hasOwnProperty.call(patch, k)) config[k] = patch[k];
     config.proxy = String(config.proxy || '').trim();
     config.browserPath = String(config.browserPath || '').trim();
+    config.ruleSourceUrl = String(config.ruleSourceUrl || '').trim() || DEFAULT_REMOTE_RULES_URL;
     config.concurrency = Math.max(1, Math.min(8, Number(config.concurrency) || 4));
     if (!config.chapterDirTpl) config.chapterDirTpl = T.DEFAULT_CHAPTER_DIR_TPL;
     if (!config.imageNameTpl) config.imageNameTpl = T.DEFAULT_IMAGE_NAME_TPL;
@@ -392,6 +406,48 @@ function registerIpc() {
   ipcMain.handle('sniff:save', wrap(async (payload) => ensureSniffer().saveChapter(payload || {})));
   ipcMain.handle('sniff:auto', wrap(async (payload) => ensureSniffer().autoCapture(payload || {})));
   ipcMain.handle('sniff:stop', wrap(async () => ({ stopped: ensureSniffer().stopAuto() })));
+
+  ipcMain.handle('rules:list', wrap(async () => ensureRuleStore().summary()));
+  ipcMain.handle('rules:reload', wrap(async () => {
+    const sum = ensureRuleStore().reload();
+    try { ensureService().clearGenericCache(); } catch (e) { /* ignore */ }
+    pushLog(`[規則] 已重新載入：${sum.rules.length} 條有效規則${sum.errors.length ? '，' + sum.errors.length + ' 條錯誤' : ''}`);
+    return sum;
+  }));
+  ipcMain.handle('rules:import', wrap(async (payload) => {
+    let summary;
+    const store = ensureRuleStore();
+    if (payload && payload.raw != null) summary = store.importPayload(payload.raw);
+    else {
+      const r = await dialog.showOpenDialog(mainWindow, {
+        title: '導入規則文件（JSON）',
+        defaultPath: path.join(userDataDir, 'rules'),
+        filters: [{ name: '規則文件', extensions: ['json'] }],
+        properties: ['openFile'],
+      });
+      if (r.canceled || !r.filePaths.length) return { cancelled: true, ...store.summary() };
+      summary = store.importFile(r.filePaths[0]);
+    }
+    try { ensureService().clearGenericCache(); } catch (e) { /* ignore */ }
+    return summary;
+  }));
+  ipcMain.handle('rules:remove', wrap(async (id) => {
+    const summary = ensureRuleStore().removeUserRule(String(id || ''));
+    try { ensureService().clearGenericCache(); } catch (e) { /* ignore */ }
+    return summary;
+  }));
+  ipcMain.handle('rules:updateRemote', wrap(async ({ url } = {}) => {
+    const target = String(url || config.ruleSourceUrl || DEFAULT_REMOTE_RULES_URL).trim();
+    const res = await ensureRuleStore().updateRemote({ url: target, proxy: config.proxy });
+    try { ensureService().clearGenericCache(); } catch (e) { /* ignore */ }
+    return res;
+  }));
+  ipcMain.handle('rules:openDir', wrap(async () => {
+    const dir = path.join(userDataDir, 'rules');
+    fs.mkdirSync(dir, { recursive: true });
+    await shell.openPath(dir);
+    return dir;
+  }));
 }
 
 function ensureSniffer() {

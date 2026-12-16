@@ -9,6 +9,7 @@ MyComic 下载器是一款 Windows 漫画下载与离线导出工具：抓取作
 - **默认站点**：mycomic.com。启动后即可在「排行榜」「搜索漫画」中浏览，或直接粘贴 mycomic 链接解析下载。
 - **多站点解析**：内置漫画1234网、漫画狗、拷贝漫画三个站点适配器。在顶部解析框粘贴这些站点的作品、章节、排行或搜索链接，程序会自动路由到对应站点并复用同一套下载与导出流程。
 - **任意站点兜底**：粘贴未内置站点的任意公开漫画链接时，自动使用「通用解析」判断作品页/章节页并提取章节与图片；识别不了时可用「嗅探阅读」内置浏览器打开网页，手动或沿「下一章」自动连续保存章节。
+- **声明式规则包**：用 JSON 选择器规则精确描述某个站点的标题、封面、章节列表与图片；命中域名的规则优先于通用启发式，支持导入本地规则文件与从远程规则包更新，规则失配时自动回退通用解析。
 - **发现与解析**：周/月/总排行榜、关键词搜索、链接解析；作品详情展示作者、状态、年份、标签、评分与简介。
 - **下载**：章节按站点分组展示（單話 / 單行本 / 番外篇…），「暫缺」章节自动禁用；支持正序、倒序与手动拖拽排序，章节目录模板与图片命名模板可自由组合并实时预览路径；支持断点续传、失败重试、第二轮自动補頁，并发 2/3/4/6/8 页可选。
 - **导出**：EPUB（整本合一，带章节与页级目录）、CBZ（每章一个，含 ComicInfo.xml）、PDF（整本合一，含章节与页级书签）。
@@ -39,7 +40,7 @@ MyComic 下载器是一款 Windows 漫画下载与离线导出工具：抓取作
 
 | 平台 / Platform | 安装包 / Package | 其他版本 / Alternatives |
 |---|---|---|
-| Windows（x64） | 安装版 / Installer：`MyComic-Downloader-1.4.0-Setup.exe` | 便携版 / Portable ZIP：`MyComic-Downloader-1.4.0-Portable.zip` |
+| Windows（x64） | 安装版 / Installer：`MyComic-Downloader-1.5.0-Setup.exe` | 便携版 / Portable ZIP：`MyComic-Downloader-1.5.0-Portable.zip` |
 
 - 从本仓库 **Releases** 下载上述附件；当前仅提供 Windows 10/11 x64 版本。
 - 安装版由 electron-builder 生成（NSIS，x64）：支持自选安装目录、创建桌面与开始菜单快捷方式、自带卸载程序；按当前用户安装，默认不要求管理员权限。
@@ -78,6 +79,57 @@ MyComic 下载器是一款 Windows 漫画下载与离线导出工具：抓取作
 2. 在嗅探窗口中正常滚动阅读，程序会记录网络加载的图片；点击「检查当前页图片」可查看当前页识别到的图片数量与「下一章」链接。
 3. 确认「作品名 / 章节名」（留空则使用页面标题），点击「保存当前页为章节」：程序按当前下载目录与目录模板把图片下载到作品库，并写入 `manga.json`（来源记为 `generic:<域名>`），随后可在「下载管理」中查看、补缺页与导出 EPUB / CBZ / PDF。
 4. 勾选「自动翻章（连续保存）」后点击保存：程序会沿页面中的「下一章」链接（`rel=next`、文本匹配或下一章样式）自动翻页并逐章保存，直到没有下一章、遇到已保存页面或点击「停止自动捕获」。同一时间只运行一个自动捕获任务。
+
+### 3. 声明式规则包（站点选择器）
+
+在「设置 → 站点规则包（声明式）」中可查看当前生效规则、导入 JSON 规则文件、删除用户规则、更新远程规则与打开规则目录。规则只包含选择器、属性、正则与开关，不执行任意脚本；命中域名的规则优先于通用启发式，规则解析失败（例如页面改版导致选择器失配）时自动回退通用解析与嗅探。
+
+规则来源与优先级（高 → 低）：用户导入（用户数据目录 `rules/<id>.json`）> 远程更新（用户数据目录 `rules/remote-pack.json`）> 内置（安装目录 `rules/*.json`）。域名按后缀匹配（`example.com` 同时匹配 `m.example.com`），同一输入命中多个规则时域名更长者优先。
+
+```json
+{
+  "id": "example-site",
+  "name": "示例漫画站",
+  "version": 1,
+  "domains": ["example-manga.test"],
+  "imageHosts": ["img.example-manga.test"],
+  "referer": "https://example-manga.test/",
+  "comic": {
+    "urlPattern": "/comic/\\d+",
+    "title": ["meta[property='og:title']@content", "h1"],
+    "cover": ["meta[property='og:image']@content"],
+    "author": [".author"],
+    "chapters": {
+      "selector": ".chapter-list a",
+      "title": "@text",
+      "url": "@href",
+      "filter": { "urlRegex": "/chapter/\\d+", "textRegex": "第\\s*\\d+\\s*话" }
+    }
+  },
+  "chapter": {
+    "urlPattern": "/comic/\\d+/chapter/\\d+",
+    "title": [".chapter-title", "h1"],
+    "comicTitle": [".comic-title"],
+    "images": {
+      "selector": ".reader img",
+      "url": ["@data-original", "@data-src", "@src"],
+      "excludeUrlRegex": "logo|avatar|banner|ads"
+    }
+  }
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `id` / `name` / `domains` | 规则唯一标识（字母数字与 `. _ -`）、显示名、匹配域名数组（必填） |
+| `imageHosts` / `referer` | 可选：允许下载的图片域名、图片请求 Referer（默认取页面 origin） |
+| `comic` | 作品页规则：`urlPattern`、`title`、`cover`、`author`、`description`、`status`、`tags`、`chapters` |
+| `comic.chapters` | `selector` 选章节链接；`title`/`url` 可用 `@text`、`@属性` 或 `{ "attr": "href" }`；`filter.urlRegex`/`filter.textRegex` 过滤；`group`、`reverse`、`unavailableTextRegex` 可选 |
+| `chapter` | 章节页规则：`urlPattern`、`title`、`comicTitle`、`images` |
+| `chapter.images` | `selector`（默认 `img`）；`url` 按顺序尝试的属性列表（`@src`、`@data-src`、`@srcset` 等）；`urlRegex` / `excludeUrlRegex` / `minWidth` / `minHeight`；`useDefaultFilters: false` 可关闭默认噪图过滤 |
+| 选择器表达式 | 字段可用字符串 `选择器@属性`（`@text` 取文本、`@content` 取属性值），或 `{ "selector": "...", "attr": "...", "regex": "..." }`；数组按顺序取第一个非空结果 |
+
+完整示例见 `rules/templates/example.rule.json`（模板目录不会自动加载）。远程规则包地址默认为 `https://raw.githubusercontent.com/NONO-ChisaKotegawa/mycomic-downloader/main/rules/remote-pack.json`，可在设置中修改；远程包格式为 `{ "version": 1, "updatedAt": "...", "rules": [ ... ] }`，更新时只保留通过校验的规则并记录无效项。当前规则包只覆盖作品页详情与章节图片，不包含排行榜/搜索/列表页规则。
 
 ## 使用说明
 
@@ -172,7 +224,7 @@ MyComic 下载器是一款 Windows 漫画下载与离线导出工具：抓取作
 ```bash
 npm ci                 # 安装依赖（含 Electron、electron-builder、sharp 等）
 npm start              # 开发模式启动；受限终端/虚拟机可加参数：npx electron . --no-sandbox --disable-gpu
-npm test               # 运行 119 项自动化测试
+npm test               # 运行 143 项自动化测试
 npm run dist           # 生成 NSIS 安装包与便携 ZIP 到 release/（Setup.exe 与 Portable.zip）
 npm run dist:dir       # 仅生成未压缩目录 release/win-unpacked/
 npm run icon           # 由 build/icon.svg 重新生成 build/icon.png 与 build/icon.ico
@@ -208,7 +260,11 @@ mycomic-downloader/
 │  ├─ template.js             目录/文件名模板渲染与安全化、预览
 │  ├─ downloader.js           带代理/Referer 的图片下载、两轮重试、断点续传、manga.json
 │  ├─ library.js              已下载作品库扫描（scanLibrary）与缺页修复（repairBook）
-│  └─ exporter/               book.js / epub.js / cbz.js / pdf.js / index.js
+│  ├─ exporter/               book.js / epub.js / cbz.js / pdf.js / index.js
+│  └─ rules/                  声明式规则包
+│     ├─ engine.js            规则校验、字段/章节/图片选择器求值、规则类型判定
+│     └─ store.js             RuleStore：加载内置/远程/用户规则、导入/删除、远程更新
+├─ rules/                     内置规则目录（remote-pack.json 远程清单；templates/example.rule.json 模板）
 ├─ build/                     图标源文件 icon.svg 与生成的 icon.png / icon.ico
 ├─ scripts/make-icon.js       图标生成脚本
 ├─ test/                      自动化测试 run-tests.js 与真实页面解析样本 fixtures/
@@ -228,7 +284,7 @@ mycomic-downloader/
 
 ## 测试与验证记录
 
-- `npm test`：**119 项全部通过**（使用真实抓取的页面样本 + 合成的测试小书 + 下载管理测试 + 站点适配器契约与多站点解析测试 + 通用解析与嗅探核心测试）：
+- `npm test`：**143 项全部通过**（使用真实抓取的页面样本 + 合成的测试小书 + 下载管理测试 + 站点适配器契约与多站点解析测试 + 通用解析与嗅探核心测试 + 声明式规则包测试）：
   - 排行 50 条、列表 30 条/最多 1845 页、搜索 11 条；详情元数据与分组 17 章（含 1 章「暫缺」不可下载）；章节 28 页及上一话导航；
   - 模板补零、非法字符替换、路径穿越清理、自定义目录顺序与预览；
   - 合成小书导出 EPUB/CBZ/PDF：`mimetype` 首位、OPF 元数据、章节与页级目录顺序、书脊顺序、封面、ComicInfo、PDF 页数与尺寸、PDF 章节/页级书签（标题、顺序、目标页、书签计数与打开时显示书签栏）、缺页容错；
@@ -236,6 +292,7 @@ mycomic-downloader/
   - 站点适配器契约与门面：注册表元数据校验、URL/图片域名边界、服务把排行榜/搜索/详情/章节/图片请求路由到 mycomic 适配器；模拟新增站点只需注册适配器即可完成链接解析、详情调用与图片白名单/请求头生效，能力声明拦截未实现功能，重复 id 被拒绝；
   - 下载管理（本地模拟图床）：作品库只扫描有效且有章节的作品（跳过空目录、损坏的 `manga.json` 与 0 章占位记录），统计章节/页数/缺页正确；补缺页能将可恢复页写回磁盘并同步 `manga.json`，持续 403 的页面仅尝试 3 次后保留在缺页统计中。
   - 通用解析与嗅探核心：作品页/章节页分类、章节聚类与去噪、懒加载图片属性与 `srcset` 提取、噪声图片过滤、未识别页返回空分类、`generic:host` 回退路由、图片域名记忆与持久化、Referer 请求头；嗅探图片合并过滤与「下一章」链接识别（含 `rel=next` 优先）。
+  - 声明式规则包：规则校验（缺字段、非法 id、无效正则、空 sections）、字段表达式与数组优先级、章节过滤与暂缺标记、图片属性顺序/排除正则/最小宽度、URL 模式类型判定；用户/远程/内置优先级与同名覆盖、损坏 JSON 不阻塞加载、用户规则删除；规则命中时优先解析、失配回退启发式、规则图片域名与 Referer 生效；远程规则包拉取、无效规则筛选、持久化与 404 报错。
 - 真实站点端到端（开发版与安装版均验证）：
   - 搜索「海賊王」11 条并加载封面；《ONE PIECE航海王》解析 603 章（單話 473 / 單行本 110 / 番外篇 20）；
   - 《A PRESTO破碎的記憶》共 17 章、可下载 16 章（第010回暫缺被禁用）；手动将第16回移到第15回之前并设置模板 `{comic}/{chapterIndex:2}. {chapter}` 后，生成 `01. 第16回/` 与 `02. 第15回/`，第16回 27/28 页（站点第 19 页固定 403 UserDisable）、第15回 26/26 页，共 53 页；
@@ -243,6 +300,7 @@ mycomic-downloader/
   - 本地模拟图床验证第二轮補頁：某页前 4 次返回 403、之后返回 200，程序在第二轮自动恢复该页；持续 403 的页面仅记为缺页。
 - 下载管理界面端到端（真实站点 + Electron 开发版）：空状态提示正确；开始下载后切换到「下载管理」能看到实时章节/页码阶段、进度条与取消按钮，导航出现「下载中」角标；完成后作品库显示封面、章节/页数统计，筛选与清空筛选正常；导出弹窗多选 EPUB/CBZ/PDF 全部成功并可打开输出位置；补缺页对仍被禁用的页面恢复按钮并提示原因；下载记录可单条删除，清空按钮在无记录时禁用。
 - 1.3.0 多站点实测（真实站点）：漫画1234网、漫画狗、拷贝漫画的作品详情、章节解析与首张图片下载均成功；漫画狗第1话 69 页完整下载并按 `{source}` 模板落盘，`manga.json` 写入 `sourceId: dogemanga`，EPUB/CBZ/PDF 三种格式导出全部成功（EPUB 18.9 MB、CBZ 19.6 MB、PDF 19.6 MB）。
+- 1.5.0 规则包端到端（Electron 开发版 + 本地假漫画站）：通过 `rules:import` 导入用户规则后，`rules:list` 显示 1 条 `origin: user` 规则；同一站点详情与章节均返回 `ruleId` 且来源名取规则名；删除规则并清理缓存后再次解析自动回退通用启发式。
 - 1.4.0 通用解析与嗅探端到端（Electron 开发版 + 本地假漫画站）：未知站点作品链接解析为 `auto` 并进入通用解析，读取作品详情（2 章）与章节图片（3 页）并完整下载落盘；嗅探窗口打开章节页后识别 3 张图片与下一章链接，手动保存第 2 话、自动翻章保存第 3 话（共 2 章 5 页），作品库 `manga.json` 字段正确，并可一次导出 EPUB（5 页）、CBZ（2 份）与 PDF（5 页）；图片域名与 Referer 已持久化到用户数据目录。
 - 1.1.0 精简回归（Electron 开发版 + 合成作品）：初始配置代理为空时在设置页填入代理后直接测试连接成功（确认会话即时重建）；详情页目录预览改由主程序模板引擎计算，路径正确；详情页与下载管理弹窗导出 EPUB/CBZ/PDF 的结果清单与日志均正常；`npm test` 59 项通过。
 
@@ -254,6 +312,7 @@ mycomic-downloader/
 
 ## 更新记录
 
+- **1.5.0**：新增声明式站点规则包：`src/rules/engine.js` 与 `src/rules/store.js` 支持 JSON 规则（域名、作品页与章节页选择器、图片属性与过滤正则、Referer 与图片域名），规则命中优先于通用启发式并在失配时自动回退；设置页新增规则管理（查看、导入、删除用户规则、重新加载、打开规则目录、远程规则包更新），打包内置 `rules/` 目录与示例模板。测试扩展至 143 项。
 - **1.4.0**：新增通用解析与嗅探阅读。任意未知站点链接自动回退到通用解析（页面分类、章节聚类、图片提取去噪、图片域名记忆与 Referer 持久化）；新增「嗅探阅读」内置浏览器，支持任意网页滚动加载、手动保存当前页为章节与沿「下一章」自动连续捕获，保存的章节可直接在作品库中导出 EPUB / CBZ / PDF。测试扩展至 119 项。
 - **1.3.0**：完成多站点后端改造（下载、补缺页、EPUB/CBZ/PDF 导出按来源使用请求头与元数据，新增 `{source}`/`{sourceId}` 模板变量）；新增 mycomic 之外的三个公开站点适配器：漫画1234网、漫画狗、拷贝漫画；修复适配器切换与来源路由问题。
 - **1.2.0**：PDF 导出新增章节目录书签（总页数 ≤ 2500 时同时写入页级书签，并设置打开时显示书签栏）；更新记录与 GitHub Release 发布说明统一为简体中文。
@@ -282,5 +341,5 @@ git push -u origin main
 5. **第三方站点依赖与风控**：漫画1234网、漫画狗、拷贝漫画解析依赖页面当前结构；漫画狗在无头浏览器或缺少站点 Referer 时会触发 Cloudflare/403 校验，需使用真实浏览器会话；拷贝漫画依赖浏览器执行页面脚本获取章节列表并解密 `contentKey` 图片清单，站点改版可能导致适配器失效，需要更新对应 `src/sources/*.js`。
 6. **PDF 与 CBZ 的目录范围**：PDF 已写入章节书签，并在总页数不超过 2500 时写入页级书签（超过后仅保留章节级，与 EPUB 目录策略一致）。CBZ 每章一个文件，通过 `ComicInfo.xml` 提供作品名、章节名、序号等元数据，没有标准的多级目录结构，也不会在普通图片查看器中显示目录；导出时暂不支持导入外部目录文件。
 7. **单任务串行**：同时只运行一个下载任务或一个导出任务。
-8. **通用解析与嗅探的限制**：通用解析是启发式兜底，受页面结构、脚本渲染、图片加密、登录与反爬策略影响，可能识别出多余/遗漏的章节或图片，分类错误时请改用「嗅探阅读」或反馈样本；嗅探依赖用户已打开并滚动到的页面，自动翻章仅识别常见「下一章」链接，遇到弹窗、验证码、Canvas/Blob 渲染或登录页面时可能中断。
+8. **通用解析、规则包与嗅探的限制**：通用解析是启发式兜底，受页面结构、脚本渲染、图片加密、登录与反爬策略影响，可能识别出多余/遗漏的章节或图片，分类错误时请改用「嗅探阅读」或编写规则包；规则包只支持声明式选择器、属性与正则，不支持任意脚本，也不包含排行榜/搜索/列表页规则，站点改版后需更新规则；嗅探依赖用户已打开并滚动到的页面，自动翻章仅识别常见「下一章」链接，遇到弹窗、验证码、Canvas/Blob 渲染或登录页面时可能中断。
 9. **合规使用**：本工具仅用于个人学习与备份可公开访问的内容，请遵守站点条款、著作权法及所在地法律法规，不要用于批量转载或商业分发。

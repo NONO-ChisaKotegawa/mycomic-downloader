@@ -323,5 +323,5 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
 }
 
 module.exports = {
-  downloadComic, fetchImageWithRetry, bookDirFor, readMeta, writeMetaAtomic, DEFAULT_UA,
+  downloadComic, fetchImageWithRetry, httpGetBuffer, bookDirFor, readMeta, writeMetaAtomic, DEFAULT_UA,
 };
