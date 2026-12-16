@@ -87,6 +87,8 @@ MyComic 下载器是一款 Windows 漫画下载与离线导出工具：抓取作
 
 在「设置 → 站点规则包（声明式）」中可查看当前生效规则、导入 JSON 规则文件、删除用户规则、更新远程规则与打开规则目录。规则只包含选择器、属性、正则与开关，不执行任意脚本；命中域名的规则优先于通用启发式，规则解析失败（例如页面改版导致选择器失配）时自动回退通用解析与嗅探。
 
+完整的规则编写步骤、字段说明、适用范围、导入方法、导入后验证与排错清单见独立文档 **[docs/rules-guide.md](docs/rules-guide.md)**；下面给出摘要与最小示例。
+
 规则来源与优先级（高 → 低）：用户导入（用户数据目录 `rules/<id>.json`）> 远程更新（用户数据目录 `rules/remote-pack.json`）> 内置（安装目录 `rules/*.json`）。域名按后缀匹配（`example.com` 同时匹配 `m.example.com`），同一输入命中多个规则时域名更长者优先。
 
 ```json
@@ -133,6 +135,10 @@ MyComic 下载器是一款 Windows 漫画下载与离线导出工具：抓取作
 | 选择器表达式 | 字段可用字符串 `选择器@属性`（`@text` 取文本、`@content` 取属性值），或 `{ "selector": "...", "attr": "...", "regex": "..." }`；数组按顺序取第一个非空结果 |
 
 内置规则示例：`rules/guazimanhua.json`（瓜子漫画）；完整字段模板见 `rules/templates/example.rule.json`（模板目录不会自动加载）。远程规则包地址默认为 `https://raw.githubusercontent.com/NONO-ChisaKotegawa/mycomic-downloader/main/rules/remote-pack.json`，可在设置中修改；远程包格式为 `{ "version": 1, "updatedAt": "...", "rules": [ ... ] }`，更新时只保留通过校验的规则并记录无效项。当前规则包只覆盖作品页详情与章节图片，不包含排行榜/搜索/列表页规则。
+
+**适用范围**：适合公开可访问、浏览器渲染后 DOM 中能选到章节链接与静态图片地址的站点（支持 `src`、`data-src`、`data-original`、`srcset` 等属性）。规则包不执行脚本，无法处理图片清单加密、分段乱序、Canvas/DRM、登录付费、iframe/Shadow DOM 内内容，以及已被内置专用适配器占用域名的站点（mycomic、漫画1234网、漫画狗、拷贝漫画、禁漫天堂）。
+
+**导入与导入后验证（摘要）**：设置页「站点规则包（声明式）」→「导入规则文件…」选择 JSON（或把文件放入用户数据目录 `rules/` 后点「重新加载」）；有效规则显示为来源「用户」，错误项以红色列出。导入后粘贴目标站点作品/章节链接解析，运行日志出现 `[通用解析] 命中规则 <id>`、详情页来源名显示规则 `name` 即表示规则生效；若未命中，按 [docs/rules-guide.md](docs/rules-guide.md) 的排错表检查域名、`urlPattern`、选择器、过滤正则与缓存刷新。
 
 ## 使用说明
 
@@ -269,6 +275,7 @@ mycomic-downloader/
 │     ├─ engine.js            规则校验、字段/章节/图片选择器求值、规则类型判定
 │     └─ store.js             RuleStore：加载内置/远程/用户规则、导入/删除、远程更新
 ├─ rules/                     内置规则目录（remote-pack.json 远程清单；templates/example.rule.json 模板）
+├─ docs/rules-guide.md        规则包编写、导入、适用范围、验证与排错指南
 ├─ build/                     图标源文件 icon.svg 与生成的 icon.png / icon.ico
 ├─ scripts/make-icon.js       图标生成脚本
 ├─ test/                      自动化测试 run-tests.js 与真实页面解析样本 fixtures/
