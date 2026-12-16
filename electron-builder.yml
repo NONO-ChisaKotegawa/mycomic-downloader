@@ -29,11 +29,15 @@ win:
     - target: nsis
       arch:
         - x64
+    - target: zip
+      arch:
+        - x64
   icon: build/icon.ico
-  artifactName: MyComic-Downloader-${version}-Setup.${ext}
+  artifactName: MyComic-Downloader-${version}-Portable.${ext}
   requestedExecutionLevel: asInvoker
 
 nsis:
+  artifactName: MyComic-Downloader-${version}-Setup.${ext}
   oneClick: false
   perMachine: false
   allowElevation: true

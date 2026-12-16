@@ -44,20 +44,24 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build NSIS installer
+      - name: Build installer and portable ZIP
         run: npm run dist
 
-      - name: Upload installer artifact
+      - name: Upload installers artifact
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: mycomic-downloader-setup
-          path: release/*Setup.exe
+          name: mycomic-downloader-windows
+          path: |
+            release/*Setup.exe
+            release/*Portable.zip
           if-no-files-found: error
 
-      - name: Attach installer to GitHub Release
+      - name: Attach installers to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3.0.6
         with:
-          files: release/*Setup.exe
+          files: |
+            release/*Setup.exe
+            release/*Portable.zip
           body_path: .github/release-notes.md
           token: ${{ secrets.GITHUB_TOKEN }}

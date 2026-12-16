@@ -1,6 +1,7 @@
 # 依赖与构建产物
 node_modules/
 release/
+release-build/
 dist/
 out/
 
@@ -8,6 +9,8 @@ out/
 _e2e/
 probe/
 _mc/
+_smoke/
+_smoke_portable/
 
 # 日志与临时文件
 *.log
