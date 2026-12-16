@@ -7,7 +7,10 @@ const JSZip = require('jszip');
 const sharp = require('sharp');
 const { PDFDocument, PDFName } = require('pdf-lib');
 
-const P = require('../src/scraper/parse');
+const P = require('../src/sources/mycomic');
+const { validateAdapter, hostMatches } = require('../src/sources/contract');
+const { SourceRegistry, createDefaultRegistry } = require('../src/sources');
+const { ComicService } = require('../src/service');
 const T = require('../src/template');
 const { exportBook } = require('../src/exporter');
 const { bookDirFor } = require('../src/downloader');
@@ -234,10 +237,94 @@ async function testLibrary() {
   }
 }
 
+async function testSources() {
+  section('站点适配器契约、注册表与服务门面');
+  const session = {
+    calls: [],
+    async fetchHtml(url) {
+      this.calls.push(url);
+      const u = new URL(url);
+      if (u.pathname === '/rank') return { html: fx('rank.html'), finalUrl: url };
+      if (u.pathname === '/comics/1') return { html: fx('detail_comic1.html'), finalUrl: url };
+      if (u.pathname === '/comics') return { html: fx('search.html'), finalUrl: url };
+      if (u.pathname === '/chapters/96338') return { html: fx('chapter_96338.html'), finalUrl: url };
+      throw new Error('unexpected test URL: ' + url);
+    },
+  };
+  const registry = createDefaultRegistry({ session, log: () => {} });
+  const src = registry.default();
+  ok('默认注册 mycomic 适配器且元数据符合契约', src.id === 'mycomic' && src.name.includes('MYCOMIC') && src.baseUrl === 'https://mycomic.com' && src.domains.includes('mycomic.com') && src.imageHosts.includes('biccam.com') && src.capabilities.rank && src.capabilities.list && src.capabilities.search);
+  const stub = {
+    id: 'stub', name: '示例', baseUrl: 'https://stub.test', domains: ['stub.test'], imageHosts: ['img.stub.test'],
+    capabilities: { rank: true, list: true, search: true },
+    matches() { return false; }, resolve() {}, rank() {}, list() {}, detail() {}, chapter() {}, imageRequest() {}, isAllowedImageUrl() { return false; },
+  };
+  delete stub.chapter;
+  let invalidErr = '';
+  try { validateAdapter(stub); } catch (e) { invalidErr = e.message; }
+  ok('契约校验拒绝缺少必需方法的适配器', /chapter/.test(invalidErr));
+  ok('适配器识别本站链接、站内路径与无关输入', src.matches('https://mycomic.com/comics/1') && src.matches('mycomic.com/chapters/96338') && src.matches('/rank?sort=-week') && !src.matches('https://example.com/comics/1') && !src.matches('海賊王'));
+  ok('图片白名单校验协议与域名边界', src.isAllowedImageUrl('https://biccam.com/chapters/96338/1-6de897.jpg') && !src.isAllowedImageUrl('http://biccam.com/a.jpg') && !src.isAllowedImageUrl('https://biccam.com.evil.test/a.jpg') && !src.isAllowedImageUrl('https://evil.test/biccam.com.jpg'));
+  const imgReq = await src.imageRequest('https://biccam.com/a.jpg');
+  ok('适配器提供图片请求地址与 Referer 请求头', imgReq.url === 'https://biccam.com/a.jpg' && imgReq.headers.Referer === 'https://mycomic.com/');
+
+  const svc = new ComicService(session, () => {});
+  const resolved = svc.resolve('https://mycomic.com/comics/1');
+  ok('服务解析作品链接并附带 sourceId', resolved.type === 'comic' && resolved.id === 1 && resolved.sourceId === 'mycomic');
+  const kw = svc.resolve('海賊王');
+  ok('服务将关键词交给默认站点搜索', kw.type === 'list' && kw.sourceId === 'mycomic' && /[?&]q=/.test(kw.url));
+  let unknownErr = '';
+  try { svc.resolve('https://example.com/comics/1'); } catch (e) { unknownErr = e.message; }
+  ok('服务拒绝未注册站点的链接', /尚未支援/.test(unknownErr));
+  const rank = await svc.rank({ period: 'week' });
+  ok('服务排行榜委托适配器并附带 sourceId', rank.items.length === 50 && rank.sourceId === 'mycomic' && /sort=-week/.test(session.calls[session.calls.length - 1]));
+  const list = await svc.list({ q: '海賊王' });
+  ok('服务搜索委托适配器并附带 sourceId', list.items.length === 11 && list.sourceId === 'mycomic');
+  const d = await svc.detail(1);
+  ok('服务作品详情委托 mycomic 适配器', d.title === 'A PRESTO破碎的記憶' && d.chapterCount === 17 && d.sourceId === 'mycomic');
+  const c1 = await svc.chapter(96338);
+  const c2 = await svc.chapter('https://mycomic.com/chapters/96338');
+  ok('服务章节详情支持 ID 与 URL 且附带 sourceId', c1.pageCount === 28 && c2.pageCount === 28 && c1.sourceId === 'mycomic' && c2.sourceId === 'mycomic');
+  ok('服务图片校验与请求头委托适配器', svc.isAllowedImageUrl('https://biccam.com/x.jpg') && !svc.isAllowedImageUrl('https://example.com/x.jpg') && (await svc.imageRequest('https://biccam.com/x.jpg')).headers.Referer === 'https://mycomic.com/');
+  ok('服务暴露站点信息列表', svc.listSources().length === 1 && svc.listSources()[0].id === 'mycomic' && svc.defaultSourceId === 'mycomic');
+
+  // 新增站点只需注册适配器即可被路由与调用
+  const mock = {
+    id: 'example', name: '示例站', baseUrl: 'https://example-manga.test',
+    domains: ['example-manga.test'], imageHosts: ['img.example-manga.test'],
+    capabilities: { rank: false, list: true, search: false },
+    matches(input) { return /example-manga\.test/.test(String(input)); },
+    resolve() { return { type: 'comic', id: 42, url: 'https://example-manga.test/comics/42' }; },
+    async rank() { throw new Error('not expected'); },
+    async list() { return { items: [], maxPage: 1, url: 'https://example-manga.test/comics' }; },
+    async detail(target) { return { id: Number(target), title: '示例作品', chapters: [], chapterGroups: [] }; },
+    async chapter() { return { chapterId: 1, chapterTitle: '第1话', images: [{ index: 1, url: 'https://img.example-manga.test/1.jpg', ext: 'jpg', width: 10, height: 10 }], pageCount: 1 }; },
+    imageRequest(url) { return { url, headers: { Referer: 'https://example-manga.test/' } }; },
+    isAllowedImageUrl(url) { return hostMatches(new URL(url).hostname, ['img.example-manga.test']); },
+  };
+  const reg2 = new SourceRegistry();
+  reg2.register(P.createMyComicAdapter({ session }));
+  reg2.register(mock);
+  const svc2 = new ComicService(session, () => {}, { registry: reg2 });
+  const r2 = svc2.resolve('https://example-manga.test/comics/42');
+  ok('新站点仅凭适配器即可被链接路由', r2.type === 'comic' && r2.id === 42 && r2.sourceId === 'example');
+  const d2 = await svc2.detail(42, { sourceId: 'example' });
+  ok('新站点详情按 sourceId 调用对应适配器', d2.title === '示例作品' && d2.sourceId === 'example');
+  const img2 = await svc2.imageRequest('https://img.example-manga.test/1.jpg');
+  ok('新站点图片白名单与请求头由适配器决定', svc2.isAllowedImageUrl('https://img.example-manga.test/1.jpg') && img2.headers.Referer === 'https://example-manga.test/');
+  let capErr = '';
+  try { await svc2.rank({ sourceId: 'example' }); } catch (e) { capErr = e.message; }
+  ok('能力声明会拦截未实现的功能', /暂不支持排行榜/.test(capErr));
+  let dup = false;
+  try { reg2.register(mock); } catch (e) { dup = true; }
+  ok('重复 id 的适配器注册被拒绝', dup);
+}
+
 (async () => {
   await testParsers();
   testTemplate();
   await testExport();
   await testLibrary();
+  await testSources();
   console.log('\n' + passed + ' 项通过' + (process.exitCode ? '，存在失败项' : '，全部通过'));
 })().catch((e) => { console.error('TEST ERROR', e); process.exit(1); });

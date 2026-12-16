@@ -140,7 +140,7 @@ async function mapPool(items, limit, worker) {
  * @param {object} params.comic     parsed comic detail (needs id, title, author, cover...)
  * @param {Array<{id:number,title:string,group?:string}>} params.chapters  selected chapters in download order
  * @param {object} params.options   { downloadDir, chapterDirTpl, imageNameTpl, concurrency, proxy, userAgent, referer }
- * @param {object} params.service   MyComicService instance
+ * @param {object} params.service   ComicService instance
  * @param {object} params.hooks     { onEvent, isCancelled }
  */
 async function downloadComic({ comic, chapters, options, service, hooks = {} }) {

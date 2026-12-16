@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const T = require('./src/template');
 const { BrowserSession, findBrowser } = require('./src/browser/session');
-const { MyComicService, BASE } = require('./src/service');
+const { ComicService } = require('./src/service');
 const { downloadComic, readMeta, bookDirFor, DEFAULT_UA, fetchImageWithRetry } = require('./src/downloader');
 const { exportBook } = require('./src/exporter');
 const { scanLibrary, repairBook } = require('./src/library');
@@ -92,7 +92,7 @@ function ensureService(force = false) {
     executablePath: config.browserPath,
     log: pushLog,
   });
-  service = new MyComicService(session, pushLog);
+  service = new ComicService(session, pushLog);
   return service;
 }
 
@@ -263,7 +263,7 @@ function registerIpc() {
           concurrency: options.concurrency || config.concurrency,
           proxy: config.proxy,
           userAgent: session.userAgent || DEFAULT_UA,
-          referer: BASE + '/',
+          referer: svc.getSource(comic.sourceId).baseUrl + '/',
         },
         service: svc,
         hooks: { onEvent, isCancelled: () => state.cancel },
@@ -317,11 +317,12 @@ function registerIpc() {
     if (!root || (resolved !== root && !resolved.startsWith(root + path.sep))) {
       throw new Error('只能补当前下载目录下的作品');
     }
+    const svc = ensureService();
     return repairBook({
       bookDir: resolved,
       proxy: config.proxy,
       userAgent: (session && session.userAgent) || DEFAULT_UA,
-      referer: BASE + '/',
+      referer: svc.getSource().baseUrl + '/',
     });
   }));
 
@@ -351,11 +352,13 @@ function registerIpc() {
 
   const imgCache = new Map();
   ipcMain.handle('image:fetch', wrap(async (url) => {
-    if (!/^https:\/\/([a-z0-9-]+\.)*(biccam\.com|mycomic\.com)\//i.test(String(url || ''))) throw new Error('不支持的图片地址');
+    const svc = ensureService();
+    if (!svc.isAllowedImageUrl(url)) throw new Error('不支持的图片地址');
     if (imgCache.has(url)) return imgCache.get(url);
-    const r = await fetchImageWithRetry(url, {
+    const req = await svc.imageRequest(url, { purpose: 'image' });
+    const r = await fetchImageWithRetry(req.url || url, {
       proxy: config.proxy, timeoutMs: 25000,
-      headers: { 'User-Agent': (session && session.userAgent) || DEFAULT_UA, Referer: BASE + '/' },
+      headers: { 'User-Agent': (session && session.userAgent) || DEFAULT_UA, ...(req.headers || {}) },
     }, { retries: 1 });
     const dataUrl = `data:${r.contentType};base64,${r.buffer.toString('base64')}`;
     imgCache.set(url, dataUrl);

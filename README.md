@@ -123,7 +123,7 @@
 ```bash
 npm ci                 # 安装依赖（含 Electron、electron-builder、sharp 等）
 npm start              # 开发模式启动；受限终端/虚拟机可加参数：npx electron . --no-sandbox --disable-gpu
-npm test               # 运行 63 项自动化测试
+npm test               # 运行 82 项自动化测试
 npm run dist           # 生成 NSIS 安装包到 release/MyComic-Downloader-<版本>-Setup.exe
 npm run dist:dir       # 仅生成未压缩目录 release/win-unpacked/
 npm run icon           # 由 build/icon.svg 重新生成 build/icon.png 与 build/icon.ico
@@ -144,8 +144,12 @@ mycomic-downloader/
 │  ├─ index.html  styles.css  app.js
 ├─ src/
 │  ├─ browser/session.js      本机 Chrome/Edge 持久化启动、Cloudflare/Turnstile 处理、取渲染后 HTML
-│  ├─ scraper/parse.js        cheerio 解析：排行、列表/搜索、详情（分组章节）、章节页
-│  ├─ service.js              URL 识别与高层抓取 API
+│  ├─ sources/               站点适配器架构
+│  │  ├─ contract.js          SourceAdapter 契约（元数据/方法/规范化数据结构）与校验
+│  │  ├─ index.js             SourceRegistry：按 id / 域名 / 图片域名路由适配器
+│  │  └─ mycomic.js           mycomic 解析器 + MyComicAdapter（排行榜/搜索/详情/章节/图片请求）
+│  ├─ scraper/parse.js        兼容入口：转导出 src/sources/mycomic.js
+│  ├─ service.js              站点无关门面：输入路由、能力检查、补充 sourceId
 │  ├─ template.js             目录/文件名模板渲染与安全化、预览
 │  ├─ downloader.js           带代理/Referer 的图片下载、两轮重试、断点续传、manga.json
 │  ├─ library.js              已下载作品库扫描（scanLibrary）与缺页修复（repairBook）
@@ -159,14 +163,21 @@ mycomic-downloader/
 ├─ LICENSE（MIT） / README.md / .gitignore
 ```
 
-数据流：`service.js` 用真实浏览器取页面 HTML → `parse.js` 解析 → 界面选择/排序 → `downloader.js` 按模板下载并维护 `<下载目录>/<作品名>/manga.json` → `exporter/` 从 `manga.json` 收集页面导出。`node_modules/`、`release/` 等体积大或本地产物已被 `.gitignore` 排除，不进入版本库。
+### 多站点扩展接口（阶段 0–1 已完成）
+
+- 新增站点只需实现 `src/sources/contract.js` 定义的 `SourceAdapter`（`id`、`name`、`baseUrl`、`domains`、`imageHosts`、`capabilities`、`matches`、`resolve`、`rank`、`list`、`detail`、`chapter`、`imageRequest`、`isAllowedImageUrl`），并在 `src/sources/index.js` 的 `createDefaultRegistry` 中注册。
+- `ComicService`（`src/service.js`）按链接域名、`sourceId` 或默认站点把请求分发给适配器，返回结果附带 `sourceId`；未注册站点的链接会被拒绝，适配器能力声明会拦截未实现的功能。
+- 当前仅内置 mycomic 适配器；下载请求头按站点拆分、`sourceId` 写入 `manga.json`、界面站点选择与作品库来源筛选属于下一阶段。
+
+数据流：`service.js` 把输入路由到具体站点适配器（`src/sources/mycomic.js`）→ 适配器通过真实浏览器取页面 HTML 并解析为统一数据 → 界面选择/排序 → `downloader.js` 按模板下载并维护 `<下载目录>/<作品名>/manga.json` → `exporter/` 从 `manga.json` 收集页面导出。`node_modules/`、`release/` 等体积大或本地产物已被 `.gitignore` 排除，不进入版本库。
 
 ## 测试与验证记录
 
-- `npm test`：**63 项全部通过**（使用真实抓取的页面样本 + 合成的测试小书 + 下载管理测试）：
+- `npm test`：**82 项全部通过**（使用真实抓取的页面样本 + 合成的测试小书 + 下载管理测试 + 站点适配器契约测试）：
   - 排行 50 条、列表 30 条/最多 1845 页、搜索 11 条；详情元数据与分组 17 章（含 1 章「暫缺」不可下载）；章节 28 页及上一话导航；
   - 模板补零、非法字符替换、路径穿越清理、自定义目录顺序与预览；
   - 合成小书导出 EPUB/CBZ/PDF：`mimetype` 首位、OPF 元数据、章节与页级目录顺序、书脊顺序、封面、ComicInfo、PDF 页数与尺寸、PDF 章节/页级书签（标题、顺序、目标页、书签计数与打开时显示书签栏）、缺页容错；
+  - 站点适配器契约与门面：注册表元数据校验、URL/图片域名边界、服务把排行榜/搜索/详情/章节/图片请求路由到 mycomic 适配器；模拟新增站点只需注册适配器即可完成链接解析、详情调用与图片白名单/请求头生效，能力声明拦截未实现功能，重复 id 被拒绝；
   - 下载管理（本地模拟图床）：作品库只扫描有效且有章节的作品（跳过空目录、损坏的 `manga.json` 与 0 章占位记录），统计章节/页数/缺页正确；补缺页能将可恢复页写回磁盘并同步 `manga.json`，持续 403 的页面仅尝试 3 次后保留在缺页统计中。
 - 真实站点端到端（开发版与安装版均验证）：
   - 搜索「海賊王」11 条并加载封面；《ONE PIECE航海王》解析 603 章（單話 473 / 單行本 110 / 番外篇 20）；
@@ -204,7 +215,7 @@ git push -u origin main
 ## 已知限制与声明
 
 1. **Cloudflare 验证**：mycomic.com 对部分页面发起托管挑战，纯 HTTP 客户端无法通过；程序依赖本机真实 Chrome/Edge 完成验证。若站点升级策略或代理 IP 被拦截，可能需要在弹出的浏览器窗口中手动完成验证；请勿删除用户数据目录下的 `browser-profile/`，否则需要重新验证。
-2. **站点改版风险**：解析基于当前页面结构（Tailwind/Flux 类名、Alpine `x-data` 章节数组），站点改版后可能失效，需要更新 `src/scraper/parse.js`。
+2. **站点改版风险**：解析基于当前页面结构（Tailwind/Flux 类名、Alpine `x-data` 章节数组），站点改版后可能失效，需要更新 `src/sources/mycomic.js`。
 3. **内容范围**：仅支持站点公开可访问的作品与章节；需登录、购买或已下架的章节不在支持范围内；「暫缺」章节不可下载。
 4. **图床限制**：存在瞬时限流与对象级 `UserDisable` 403（详见「常见问题」），后者无法由客户端绕过。
 5. **PDF 与 CBZ 的目录范围**：PDF 已写入章节书签，并在总页数不超过 2500 时写入页级书签（超过后仅保留章节级，与 EPUB 目录策略一致）。CBZ 每章一个文件，通过 `ComicInfo.xml` 提供作品名、章节名、序号等元数据，没有标准的多级目录结构，也不会在普通图片查看器中显示目录；导出时暂不支持导入外部目录文件。
