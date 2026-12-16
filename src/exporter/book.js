@@ -38,7 +38,7 @@ async function loadBook(bookDir) {
   return { bookDir, meta, comic: meta.comic, chapters };
 }
 
-async function fetchCover(book, { proxy = '', userAgent = DEFAULT_UA } = {}) {
+async function fetchCover(book, { proxy = '', userAgent = DEFAULT_UA, resolveImage = null } = {}) {
   const candidates = [];
   if (book.comic.cover) candidates.push({ kind: 'url', url: book.comic.cover });
   const first = book.chapters[0] && book.chapters[0].images[0];
@@ -47,7 +47,8 @@ async function fetchCover(book, { proxy = '', userAgent = DEFAULT_UA } = {}) {
     try {
       let buffer;
       if (c.kind === 'url') {
-        const r = await fetchImageWithRetry(c.url, { proxy, timeoutMs: 30000, headers: { 'User-Agent': userAgent, Referer: 'https://mycomic.com/' } }, { retries: 1 });
+        const req = resolveImage ? await resolveImage(c.url, { purpose: 'cover', comic: book.comic }) : { url: c.url, headers: {} };
+        const r = await fetchImageWithRetry(req.url || c.url, { proxy, timeoutMs: 30000, headers: { 'User-Agent': userAgent, ...(req.headers || {}) } }, { retries: 1 });
         buffer = r.buffer;
       } else {
         buffer = await fsp.readFile(c.file);

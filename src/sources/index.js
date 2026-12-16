@@ -1,6 +1,9 @@
 'use strict';
 const { validateAdapter, hostMatches } = require('./contract');
 const { createMyComicAdapter } = require('./mycomic');
+const { createWmh1234Adapter } = require('./wmh1234');
+const { createDogemangaAdapter } = require('./dogemanga');
+const { createCopy4000Adapter } = require('./copy4000');
 
 class SourceRegistry {
   constructor() {
@@ -60,6 +63,9 @@ class SourceRegistry {
 function createDefaultRegistry(context = {}) {
   const registry = new SourceRegistry();
   registry.register(createMyComicAdapter(context));
+  registry.register(createWmh1234Adapter(context));
+  registry.register(createDogemangaAdapter(context));
+  registry.register(createCopy4000Adapter(context));
   return registry;
 }
 

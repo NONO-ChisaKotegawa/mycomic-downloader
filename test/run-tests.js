@@ -71,6 +71,9 @@ function testTemplate() {
   ok('补零与非数字', T.renderTemplate('{chapterIndex:3}/{chapter:4}', { chapterIndex: 12, chapter: '番外' }) === '012/番外');
   const pv = T.previewPaths({ downloadDir: 'D:/dl', chapterDirTpl: '{comic}/{chapterIndex:2} {chapter}', imageNameTpl: '{pageIndex:3}', comic: { title: '作品' }, chapter: { id: 5, title: '第1话' } });
   ok('路径预览', pv.relDir === '作品/01 第1话' && pv.fileName === '001.jpg' && pv.fullPath === path.join('D:/dl', '作品', '01 第1话', '001.jpg'));
+  ok('来源模板变量', T.renderChapterDir('{source}/{sourceId}/{comic}/{chapterIndex:2}', { comic: '作品', source: '漫画狗', sourceId: 'dogemanga', chapter: '第1话', chapterIndex: 1 }) === '漫画狗/dogemanga/作品/01');
+  const pvs = T.previewPaths({ downloadDir: 'D:/dl', chapterDirTpl: '{source}/{comic}', imageNameTpl: '{pageIndex:3}', comic: { title: '作品', sourceName: '拷贝漫画', sourceId: 'copy4000' }, chapter: { id: 'x/y', title: '第1话' } });
+  ok('路径预览支持来源变量', pvs.relDir === '拷贝漫画/作品' && pvs.fileName === '001.jpg');
 }
 
 async function testExport() {
@@ -286,7 +289,7 @@ async function testSources() {
   const c2 = await svc.chapter('https://mycomic.com/chapters/96338');
   ok('服务章节详情支持 ID 与 URL 且附带 sourceId', c1.pageCount === 28 && c2.pageCount === 28 && c1.sourceId === 'mycomic' && c2.sourceId === 'mycomic');
   ok('服务图片校验与请求头委托适配器', svc.isAllowedImageUrl('https://biccam.com/x.jpg') && !svc.isAllowedImageUrl('https://example.com/x.jpg') && (await svc.imageRequest('https://biccam.com/x.jpg')).headers.Referer === 'https://mycomic.com/');
-  ok('服务暴露站点信息列表', svc.listSources().length === 1 && svc.listSources()[0].id === 'mycomic' && svc.defaultSourceId === 'mycomic');
+  ok('服务暴露站点信息列表', svc.listSources().length === 4 && svc.listSources()[0].id === 'mycomic' && svc.defaultSourceId === 'mycomic');
 
   // 新增站点只需注册适配器即可被路由与调用
   const mock = {
@@ -320,11 +323,56 @@ async function testSources() {
   ok('重复 id 的适配器注册被拒绝', dup);
 }
 
+async function testMoreSources() {
+  section('多站点适配器：漫画1234网 / 漫画狗 / 拷贝漫画');
+  const W = require('../src/sources/wmh1234');
+  const D = require('../src/sources/dogemanga');
+  const C = require('../src/sources/copy4000');
+
+  const wCards = W.parseCards(fx('wmh_top.html'));
+  ok('漫画1234：列表卡片解析', wCards.items.length === 30 && wCards.items[0].id === 13704 && wCards.items[0].title === '我的微信连三界' && wCards.items[0].cover.startsWith('https://wmh1234.wszwhg.net/'), JSON.stringify(wCards.items[0]));
+  const wd = W.parseDetail(fx('wmh_detail.html'), { comicId: 16279, url: 'https://reader.hqread.cc/comic/16279.html' });
+  ok('漫画1234：详情元数据与章节', wd.id === 16279 && wd.title === '一人之下' && wd.author.includes('米二') && wd.status === '连载中' && wd.tags.length === 12 && wd.chapterCount > 900 && wd.chapters[0].id === '16279/4033513' && wd.chapters[0].title === '788 入职', JSON.stringify({ t: wd.title, a: wd.author, s: wd.status, tags: wd.tags.length, n: wd.chapterCount, first: wd.chapters[0] }));
+  const wc = W.parseChapter(fx('wmh_chapter.html'), 'https://reader.hqread.cc/comic/16279/4033513.html');
+  ok('漫画1234：章节图片解析', wc.chapterId === '16279/4033513' && wc.comicId === 16279 && wc.comicTitle === '一人之下' && wc.chapterTitle === '788 入职' && wc.pageCount === 20 && wc.images[0].index === 1 && wc.images[0].ext === 'webp' && /st=/.test(wc.images[0].url) && wc.images[19].index === 20, JSON.stringify({ c: wc.chapterId, n: wc.pageCount, first: wc.images[0] }));
+
+  const dHome = D.parseCards(fx('doge_home.html'));
+  const dSearch = D.parseCards(fx('doge_search.html'));
+  ok('漫画狗：排行/搜索卡片解析', dHome.items.length === 23 && dHome.items[0].id === 'gt9rgUMw' && dHome.items[0].title === '海賊王' && dHome.items[0].author === '尾田榮一郎' && dSearch.items.length === 24 && dSearch.items[0].title === '海賊王資料設定集', JSON.stringify([dHome.items[0], dSearch.items[0]]));
+  const dd = D.parseDetail(fx('doge_detail.html'), 'dVrd8Lc8');
+  ok('漫画狗：详情元数据与章节', dd.id === 'dVrd8Lc8' && dd.title === '海怪狱卒' && dd.author.includes('タカヒロ') && dd.status === '連載中' && dd.updatedAt === '10 月 10 日' && /images\/manga-thumbnails\/dVrd8Lc8\.jpg$/.test(dd.cover) && dd.description.startsWith('一天') && dd.chapterCount === 49 && dd.chapters[0].id === 'GdXo0VC8' && dd.chapters[0].title === '第46话' && dd.chapters[48].title === '第1话', JSON.stringify({ t: dd.title, s: dd.status, u: dd.updatedAt, n: dd.chapterCount, first: dd.chapters[0], last: dd.chapters[48] }));
+  const dc = D.parseChapter(fx('doge_chapter.html'), 'https://dogemanga.com/p/GdXo0VC8');
+  ok('漫画狗：章节图片解析', dc.chapterId === 'GdXo0VC8' && dc.comicId === 'dVrd8Lc8' && dc.comicTitle === '海怪狱卒' && dc.chapterTitle === '第46话' && dc.pageCount === 28 && dc.images[0].index === 1 && dc.images[0].url === 'https://dogemanga.com/images/pages/GdXo0VC8.jpg' && dc.images[27].index === 28, JSON.stringify({ n: dc.pageCount, first: dc.images[0], last: dc.images[27] }));
+
+  const cSearch = C.parseCards(fx('copy_search.html'));
+  const cRank = C.parseRank(fx('copy_rank.html'));
+  ok('拷贝漫画：搜索/排行卡片解析', cSearch.items.length === 6 && cSearch.items[1].id === 'haiguaiyuzhu' && cSearch.items[1].title === '海怪獄卒' && cSearch.items[1].author === '户流ケイ' && cRank.items.length === 12 && cRank.items[0].rank === 1 && cRank.items[0].id === 'naoodngxueshenghui', JSON.stringify([cSearch.items[1], cRank.items[0]]));
+  const cd = C.parseDetail(fx('copy_detail.html'), 'haiguaiyuzhu');
+  ok('拷贝漫画：详情元数据与章节顺序', cd.id === 'haiguaiyuzhu' && cd.title === '海怪獄卒' && cd.author === '户流ケイ, タカヒロ' && cd.status === '連載中' && cd.updatedAt === '2026-10-11' && cd.tags.join(',') === '後宮,节操,冒險' && cd.chapterCount === 50 && cd.chapters[0].title === '第46话' && cd.chapters[49].title === '第01话' && cd.chapters[0].id === 'haiguaiyuzhu/642c0144-c4cc-11f1-9e6a-fa163e02432f', JSON.stringify({ t: cd.title, a: cd.author, n: cd.chapterCount, first: cd.chapters[0], last: cd.chapters[49] }));
+  const cc = C.parseChapter(fx('copy_chapter.html'), 'https://copy4000.com/comic/haiguaiyuzhu/chapter/f36b16ec-2926-11ed-8b33-024352452ce0');
+  ok('拷贝漫画：章节内容解密为全部图片', cc.comicId === 'haiguaiyuzhu' && cc.comicTitle === '海怪獄卒' && cc.chapterTitle === '第01话' && cc.pageCount === 69 && cc.images[0].index === 1 && cc.images[0].url.startsWith('https://sh.mangafunb.fun/') && cc.images[68].index === 69, JSON.stringify({ n: cc.pageCount, first: cc.images[0], last: cc.images[68] }));
+  const fakeHtml = '<html><body><script>var cct = "bad"; var contentKey = "x";</script></body></html>';
+  ok('拷贝漫画：缺少有效加密数据时安全返回空结果', C.decryptImages(fakeHtml) === null);
+
+  // 链接路由与图片白名单（不触发网络）
+  const svc = new ComicService({ fetchHtml: async () => { throw new Error('not called'); } }, () => {});
+  const r1 = svc.resolve('https://reader.hqread.cc/comic/16279/4033513.html');
+  const r2 = svc.resolve('https://dogemanga.com/m/dVrd8Lc8');
+  const r3 = svc.resolve('https://copy4000.com/comic/haiguaiyuzhu');
+  const r4 = svc.resolve('https://copy4000.com/comic/haiguaiyuzhu/chapter/f36b16ec-2926-11ed-aa33-024352452ce0');
+  ok('新站点链接按域名路由到对应适配器', r1.sourceId === 'wmh1234' && r1.type === 'chapter' && r1.id === '16279/4033513' && r2.sourceId === 'dogemanga' && r2.type === 'comic' && r2.id === 'dVrd8Lc8' && r3.sourceId === 'copy4000' && r3.type === 'comic' && r3.id === 'haiguaiyuzhu' && r4.sourceId === 'copy4000' && r4.type === 'chapter' && r4.id === 'haiguaiyuzhu/f36b16ec-2926-11ed-aa33-024352452ce0', JSON.stringify([r1, r2, r3, r4]));
+  ok('新站点图片白名单由各自适配器判断', svc.isAllowedImageUrl('https://wmh1234.wszwhg.net/kantu/a.webp') && svc.isAllowedImageUrl('https://dogemanga.com/images/pages/x.jpg') && svc.isAllowedImageUrl('https://sh.mangafunb.fun/h/x/a.jpg') && svc.isAllowedImageUrl('https://sr.mangafunb.fun/r/x/cover.jpg') && !svc.isAllowedImageUrl('https://example.com/x.jpg'));
+  const dReq = await svc.imageRequest('https://dogemanga.com/images/pages/x.jpg');
+  const cReq = await svc.imageRequest('https://sh.mangafunb.fun/h/x/a.jpg');
+  ok('新站点图片请求头使用站点 Referer', dReq.headers.Referer === 'https://dogemanga.com/' && cReq.headers.Referer === 'https://copy4000.com/');
+}
+
 (async () => {
   await testParsers();
   testTemplate();
   await testExport();
   await testLibrary();
   await testSources();
+  await testMoreSources();
   console.log('\n' + passed + ' 项通过' + (process.exitCode ? '，存在失败项' : '，全部通过'));
 })().catch((e) => { console.error('TEST ERROR', e); process.exit(1); });

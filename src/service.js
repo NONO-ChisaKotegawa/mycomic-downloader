@@ -63,36 +63,40 @@ class ComicService {
    * 解析用户输入（URL / ID / 关键词）为统一目标。
    * @returns {{type:'comic'|'chapter'|'rank'|'list', id?:number, url:string, q?:string, sourceId:string}}
    */
+  _enrich(src, result) {
+    return { ...result, sourceId: src.id, sourceName: src.name };
+  }
+
   resolve(input, options = {}) {
     const raw = String(input == null ? '' : input).trim();
     if (!raw) throw new Error('請輸入漫畫連結、作品 ID 或關鍵字');
     const src = this.registry.findForInput(raw, options.sourceId);
-    if (src) return { ...src.resolve(raw), sourceId: src.id };
+    if (src) return this._enrich(src, src.resolve(raw));
     if (looksLikeUrl(raw)) throw new Error('目前尚未支援此网站的链接');
     const fallback = this.registry.get(options.sourceId);
-    return { ...fallback.resolve(raw), sourceId: fallback.id };
+    return this._enrich(fallback, fallback.resolve(raw));
   }
 
   async rank(opts = {}) {
     const src = this._sourceForOptions(opts);
     if (!opts.url) this._ensureCapability(src, 'rank');
-    return { ...(await src.rank(opts)), sourceId: src.id };
+    return this._enrich(src, await src.rank(opts));
   }
 
   async list(opts = {}) {
     const src = this._sourceForOptions(opts);
     if (!opts.url) this._ensureCapability(src, opts.q ? 'search' : 'list');
-    return { ...(await src.list(opts)), sourceId: src.id };
+    return this._enrich(src, await src.list(opts));
   }
 
   async detail(target, opts = {}) {
     const src = this._sourceForTarget(target, opts);
-    return { ...(await src.detail(target)), sourceId: src.id };
+    return this._enrich(src, await src.detail(target));
   }
 
   async chapter(target, opts = {}) {
     const src = this._sourceForTarget(target, opts);
-    return { ...(await src.chapter(target)), sourceId: src.id };
+    return this._enrich(src, await src.chapter(target));
   }
 
   isAllowedImageUrl(url) {

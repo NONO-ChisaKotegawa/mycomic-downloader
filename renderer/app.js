@@ -23,6 +23,8 @@
     dlCtx: { total: 0, index: 0, done: 0, pages: 0 },
     search: { q: '', page: 1, maxPage: 1, url: null },
     logLines: [],
+    sourceId: '',
+    rankSourceId: '',
     manager: { active: null, history: [], library: [], libraryDir: '', loaded: false },
     managerExportBook: null,
     expTarget: 'detail',
@@ -68,6 +70,7 @@
     body.innerHTML = '<tr><td colspan="6" class="empty">正在加载排行榜…</td></tr>';
     try {
       const data = await api.rank(url ? { url } : { period: $('#rankPeriod').value });
+      state.rankSourceId = data.sourceId || '';
       setSideBrowser('已连接');
       renderRank(data.items || []);
     } catch (e) {
@@ -100,8 +103,8 @@
     try {
       const data = url ? await api.list({ url }) : await api.list({ q, page });
       const items = data.items || [];
-      state.search = { q, page, maxPage: data.maxPage || 1, url, items };
-      $('#searchTitle').textContent = url ? '链接列表结果' : (q ? `搜索「${q}」` : '漫画列表');
+      state.search = { q, page, maxPage: data.maxPage || 1, url, items, sourceId: data.sourceId || '' };
+      $('#searchTitle').textContent = q ? `搜索「${q}」` : (url ? '链接列表结果' : '漫画列表');
       renderCards(items);
       if (!url && (data.maxPage || 1) > 1 && items.length) {
         $('#searchPager').style.display = 'flex';
@@ -153,16 +156,17 @@
     try {
       const t = await api.resolveTarget(raw);
       if (t.type === 'comic') {
-        await openComic(t.id);
+        await openComic(t.id, { sourceId: t.sourceId });
       } else if (t.type === 'chapter') {
-        const c = await api.chapterInfo(t.id);
-        await openComic(c.comicId, { focusChapterId: c.chapterId, chapterTitle: c.chapterTitle });
+        const c = await api.chapterInfo(t.id, t.sourceId);
+        await openComic(c.comicId, { focusChapterId: String(c.chapterId || t.id), chapterTitle: c.chapterTitle, sourceId: c.sourceId || t.sourceId });
         toast(`已定位章节：${c.comicTitle} · ${c.chapterTitle}`, 'ok');
       } else if (t.type === 'rank') {
         await loadRank(t.url);
       } else if (t.type === 'list') {
-        if (t.q) { $('#searchInput').value = t.q; await doSearch(1); }
-        else { switchView('search'); await doSearch(1, t.url); }
+        if (t.q) $('#searchInput').value = t.q;
+        switchView('search');
+        await doSearch(1, t.url);
       }
       setSideBrowser('已连接');
     } catch (e) {
@@ -191,6 +195,7 @@
     return {
       id: d.id, title: d.title, author: d.author, authors: d.authors, tags: d.tags, region: d.region,
       status: d.status, year: d.year, description: d.description, cover: d.cover, url: d.url,
+      sourceId: d.sourceId || state.sourceId || '', sourceName: d.sourceName || '',
       updatedAt: d.updatedAt, rating: d.rating,
     };
   }
@@ -201,12 +206,13 @@
     $('#detailLoading').textContent = '正在解析作品信息，请稍候…';
     $('#detailBody').style.display = 'none';
     try {
-      const detail = await api.comicDetail(id);
+      const detail = await api.comicDetail(id, opts.sourceId || state.sourceId || undefined);
       setSideBrowser('已连接');
       state.detail = detail;
+      state.sourceId = detail.sourceId || opts.sourceId || 'mycomic';
       state.chapterMap = new Map();
       state.groups = (detail.chapterGroups && detail.chapterGroups.length ? detail.chapterGroups : [{ name: '章节', chapters: detail.chapters || [] }])
-        .map((g) => ({ name: g.name, chapters: g.chapters.map((c) => ({ ...c, group: c.group || g.name })) }));
+        .map((g) => ({ name: g.name, chapters: g.chapters.map((c) => ({ ...c, id: String(c.id), group: c.group || g.name })) }));
       for (const g of state.groups) for (const c of g.chapters) state.chapterMap.set(c.id, c);
       state.checked = new Set();
       for (const c of state.chapterMap.values()) if (c.available) state.checked.add(c.id);
@@ -230,7 +236,7 @@
       $('#detailBody').style.display = 'block';
       $('#chapterList').scrollTop = 0;
       await refreshBookStatus();
-      if (opts.focusChapterId) focusChapter(opts.focusChapterId);
+      if (opts.focusChapterId != null) focusChapter(opts.focusChapterId);
     } catch (e) {
       $('#detailLoading').textContent = '解析失败：' + e.message;
       toast(e.message, 'err', 5000);
@@ -278,7 +284,7 @@
       for (const ch of g.chapters) {
         idx++;
         const checked = state.checked.has(ch.id);
-        const st = state.chapterStatus.get(ch.id);
+        const st = state.chapterStatus.get(String(ch.id));
         const cls = ['chapter-row', checked ? 'checked' : '', ch.available ? '' : 'unavailable'].join(' ');
         html += `<div class="${cls}" data-ch="${ch.id}" ${manual ? 'draggable="true"' : ''}>
           <input type="checkbox" data-check="${ch.id}" ${checked ? 'checked' : ''} ${ch.available ? '' : 'disabled'}>
@@ -295,6 +301,7 @@
   }
 
   function setStatus(id, cls, text) {
+    id = String(id);
     state.chapterStatus.set(id, { cls, text });
     const cell = $(`[data-status="${id}"]`);
     if (cell) { cell.className = 'ch-status ' + cls; cell.textContent = text; }
@@ -304,6 +311,7 @@
     $('#selCount').textContent = `已选 ${state.checked.size} / 可下载 ${avail} 章`;
   }
   function toggleChapter(id, force) {
+    id = String(id);
     const ch = state.chapterMap.get(id);
     if (!ch || !ch.available) return;
     const on = force != null ? force : !state.checked.has(id);
@@ -318,10 +326,10 @@
     updatePreview();
   }
   function focusChapter(id) {
-    const ch = state.chapterMap.get(id);
+    const ch = state.chapterMap.get(String(id));
     if (!ch) return;
     if (!ch.available) { toast('该章节在站点标记为暂缺，无法下载', 'err'); return; }
-    state.checked = new Set([id]);
+    state.checked = new Set([String(id)]);
     state.orderMode = 'desc';
     $('#orderMode').value = 'desc';
     renderChapters();
@@ -919,7 +927,7 @@
     $('#rankPeriod').addEventListener('change', () => loadRank());
     $('#rankBody').addEventListener('click', (e) => {
       const a = e.target.closest('[data-comic]');
-      if (a) openComic(Number(a.dataset.comic));
+      if (a) openComic(a.dataset.comic, { sourceId: state.rankSourceId || undefined });
     });
     $('#searchBtn').addEventListener('click', () => doSearch(1));
     $('#searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(1); });
@@ -927,7 +935,7 @@
     $('#pageNext').addEventListener('click', () => { if (state.search.page < state.search.maxPage) doSearch(state.search.page + 1); });
     $('#searchGrid').addEventListener('click', (e) => {
       const card = e.target.closest('.comic-card[data-comic]');
-      if (card) openComic(Number(card.dataset.comic));
+      if (card) openComic(card.dataset.comic, { sourceId: state.search.sourceId || undefined });
     });
     $('#resolveBtn').addEventListener('click', resolveInput);
     $('#urlInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') resolveInput(); });
@@ -942,14 +950,14 @@
     const list = $('#chapterList');
     list.addEventListener('change', (e) => {
       const cb = e.target.closest('input[data-check]');
-      if (cb) toggleChapter(Number(cb.dataset.check), cb.checked);
+      if (cb) toggleChapter(cb.dataset.check, cb.checked);
     });
     list.addEventListener('click', (e) => {
       const move = e.target.closest('button[data-move]');
       if (move) {
         e.stopPropagation();
         const row = move.closest('.chapter-row');
-        const id = Number(row.dataset.ch);
+        const id = row.dataset.ch;
         const i = state.manualOrder.indexOf(id);
         const j = i + Number(move.dataset.move);
         if (i >= 0 && j >= 0 && j < state.manualOrder.length) {
@@ -963,14 +971,14 @@
       }
       if (e.target.closest('input[data-check]')) return;
       const row = e.target.closest('.chapter-row');
-      if (row) toggleChapter(Number(row.dataset.ch));
+      if (row) toggleChapter(row.dataset.ch);
     });
     // drag & drop (manual mode)
     let dragId = null;
     list.addEventListener('dragstart', (e) => {
       const row = e.target.closest('.chapter-row[draggable="true"]');
       if (!row) return;
-      dragId = Number(row.dataset.ch);
+      dragId = row.dataset.ch;
       row.classList.add('dragging');
       try { e.dataTransfer.setData('text/plain', String(dragId)); e.dataTransfer.effectAllowed = 'move'; } catch (er) {}
     });
@@ -992,7 +1000,7 @@
       const row = e.target.closest('.chapter-row[draggable="true"]');
       if (!row) return;
       e.preventDefault();
-      const targetId = Number(row.dataset.ch);
+      const targetId = row.dataset.ch;
       if (targetId === dragId) return;
       const from = state.manualOrder.indexOf(dragId);
       const to = state.manualOrder.indexOf(targetId);
@@ -1054,7 +1062,7 @@
         try { const errMsg = await api.openPath(bookDir); if (errMsg) toast('打开失败：' + errMsg, 'err'); }
         catch (err) { toast(err.message, 'err'); }
       } else if (act === 'detail') {
-        if (book.comic && book.comic.id) openComic(Number(book.comic.id));
+        if (book.comic && book.comic.id) openComic(book.comic.id, { sourceId: book.comic.sourceId });
       } else if (act === 'export') {
         openManagerExport(book);
       } else if (act === 'repair') {

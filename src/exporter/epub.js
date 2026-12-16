@@ -62,7 +62,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 `);
 
   // ---- cover ----
-  let cover = await fetchCover(book, { proxy: opts.proxy, userAgent: opts.userAgent });
+  let cover = await fetchCover(book, { proxy: opts.proxy, userAgent: opts.userAgent, resolveImage: opts.resolveImage });
   const manifest = [];
   const spine = [];
   let coverHref = '';
@@ -158,7 +158,8 @@ ${landmarks}
   manifest.unshift('<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>');
 
   // ---- toc.ncx ----
-  const uid = uuidFrom(`mycomic.com:comic:${comic.id || comic.title}`);
+  const seedHost = (!comic.sourceId || comic.sourceId === 'mycomic') ? 'mycomic.com' : comic.sourceId;
+  const uid = uuidFrom(`${seedHost}:comic:${comic.id || comic.title}`);
   let order = 0;
   const ncxPoints = [];
   ncxPoints.push(`<navPoint id="nav-cover" playOrder="${++order}"><navLabel><text>封面</text></navLabel><content src="${coverHref || firstBody}"/></navPoint>`);
@@ -201,7 +202,7 @@ ${ncxPoints.join('\n')}
 <dc:title>${esc(comic.title)}</dc:title>
 ${creatorXml}
 <dc:language>zh-Hant</dc:language>
-<dc:publisher>MYCOMIC</dc:publisher>
+<dc:publisher>${esc(comic.sourceName || 'MYCOMIC')}</dc:publisher>
 <dc:date>${esc(pubDate)}</dc:date>
 ${comic.description ? `<dc:description>${esc(comic.description)}</dc:description>` : ''}
 ${subjects}

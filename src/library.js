@@ -33,6 +33,8 @@ function summarizeBook(bookDir, meta, mtimeMs) {
       author: comic.author || (comic.authors || []).join(', ') || '',
       cover: comic.cover || '',
       url: comic.url || '',
+      sourceId: comic.sourceId || '',
+      sourceName: comic.sourceName || '',
       tags: comic.tags || [],
     },
     chapterCount: chapters.length,
@@ -81,7 +83,7 @@ const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
  * Successfully fetched pages are written and merged back into the chapter record; still-failing pages remain listed.
  * @returns {Promise<{repaired:number, stillMissing:number, chaptersFixed:number, book:object}>}
  */
-async function repairBook({ bookDir, proxy = '', userAgent = DEFAULT_UA, referer = 'https://mycomic.com/' } = {}) {
+async function repairBook({ bookDir, proxy = '', userAgent = DEFAULT_UA, referer = '', resolveImage = null } = {}) {
   if (!bookDir) throw new Error('缺少作品目录');
   const meta = readMeta(bookDir);
   if (!meta || !meta.comic || !Array.isArray(meta.chapters)) throw new Error('找不到 manga.json，无法补缺页');
@@ -106,9 +108,12 @@ async function repairBook({ bookDir, proxy = '', userAgent = DEFAULT_UA, referer
       const url = md && md.url;
       if (!page || !url) { remainingDetail.push(md); continue; }
       try {
-        const r = await fetchImageWithRetry(url, {
+        const req = resolveImage
+          ? await resolveImage(url, { purpose: 'repair' })
+          : { url, headers: referer ? { Referer: referer } : {} };
+        const r = await fetchImageWithRetry(req.url || url, {
           proxy, timeoutMs: 45000,
-          headers: { 'User-Agent': userAgent, Referer: referer },
+          headers: { 'User-Agent': userAgent, ...(req.headers || {}) },
         }, { retries: 2 });
         const fileName = md.file || `${String(page).padStart(3, '0')}.${extFromFileOrUrl('', url)}`;
         const target = path.join(absDir, fileName);

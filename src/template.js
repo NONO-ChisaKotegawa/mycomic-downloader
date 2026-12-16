@@ -65,6 +65,8 @@ function safeName(name) {
 function previewPaths({ downloadDir, chapterDirTpl, imageNameTpl, comic = {}, chapter = {}, ext = 'jpg' }) {
   const vars = {
     comic: comic.title || '作品名',
+    source: comic.sourceName || comic.sourceId || '來源',
+    sourceId: comic.sourceId || '',
     author: comic.author || comic.authors && comic.authors[0] || '作者',
     year: comic.year || '',
     chapter: chapter.title || '第001話',

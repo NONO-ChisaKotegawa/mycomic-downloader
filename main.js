@@ -149,8 +149,8 @@ function registerIpc() {
   ipcMain.handle('discover:rank', wrap(async (opts) => ensureService().rank(opts || {})));
   ipcMain.handle('discover:list', wrap(async (opts) => ensureService().list(opts || {})));
   ipcMain.handle('resolve:target', wrap(async (input) => ensureService().resolve(input)));
-  ipcMain.handle('comic:detail', wrap(async (id) => ensureService().detail(id)));
-  ipcMain.handle('chapter:info', wrap(async (id) => ensureService().chapter(id)));
+  ipcMain.handle('comic:detail', wrap(async (id, sourceId) => ensureService().detail(id, { sourceId })));
+  ipcMain.handle('chapter:info', wrap(async (id, sourceId) => ensureService().chapter(id, { sourceId })));
   ipcMain.handle('template:preview', wrap(async (payload) => T.previewPaths(payload || {})));
 
   ipcMain.handle('dialog:chooseDir', wrap(async ({ title, defaultPath } = {}) => {
@@ -264,6 +264,7 @@ function registerIpc() {
           proxy: config.proxy,
           userAgent: session.userAgent || DEFAULT_UA,
           referer: svc.getSource(comic.sourceId).baseUrl + '/',
+          resolveImage: (url, ctx) => svc.imageRequest(url, ctx),
         },
         service: svc,
         hooks: { onEvent, isCancelled: () => state.cancel },
@@ -323,6 +324,7 @@ function registerIpc() {
       proxy: config.proxy,
       userAgent: (session && session.userAgent) || DEFAULT_UA,
       referer: svc.getSource().baseUrl + '/',
+      resolveImage: (url, ctx) => svc.imageRequest(url, ctx),
     });
   }));
 
@@ -336,12 +338,14 @@ function registerIpc() {
     if (!bookDir) throw new Error('找不到已下載的書籍目錄，請先下載章節');
     state.exporting = true;
     try {
+      const svc = ensureService();
       const res = await exportBook({
         bookDir,
         formats: formats || ['epub'],
         exportDir: exportDir || config.exportDir || undefined,
         proxy: config.proxy,
         userAgent: (session && session.userAgent) || DEFAULT_UA,
+        resolveImage: (url, ctx) => svc.imageRequest(url, ctx),
         onProgress: (evt) => send('export:event', evt),
       });
       return res;

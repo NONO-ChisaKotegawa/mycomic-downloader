@@ -92,7 +92,9 @@ function comicMeta(comic) {
     year: comic.year || null,
     description: comic.description || '',
     cover: comic.cover || '',
-    url: comic.url || (comic.id ? `https://mycomic.com/comics/${comic.id}` : ''),
+    url: comic.url || '',
+    sourceId: comic.sourceId || '',
+    sourceName: comic.sourceName || '',
     updatedAt: comic.updatedAt || '',
     rating: comic.rating != null ? comic.rating : null,
   };
@@ -153,7 +155,8 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
   const concurrency = Math.max(1, Math.min(8, Number(options.concurrency) || 4));
   const proxy = (options.proxy || '').trim();
   const userAgent = options.userAgent || DEFAULT_UA;
-  const referer = options.referer || 'https://mycomic.com/';
+  const referer = options.referer || '';
+  const resolveImage = options.resolveImage || null;
 
   const bookDir = bookDirFor(downloadDir, comic);
   fs.mkdirSync(bookDir, { recursive: true });
@@ -177,6 +180,8 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
     try {
       const vars = {
         comic: comic.title || '',
+        source: comic.sourceName || comic.sourceId || '',
+        sourceId: comic.sourceId || '',
         author: comic.author || (comic.authors || [])[0] || '',
         year: comic.year || '',
         chapter: ch.title || '',
@@ -189,7 +194,7 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
       const absDir = path.join(downloadDir, ...dirRel.split('/'));
       fs.mkdirSync(absDir, { recursive: true });
 
-      const detail = await service.chapter(ch.id);
+      const detail = await service.chapter(ch.id, { sourceId: comic.sourceId });
       const pages = detail.images;
       if (!pages.length) throw new Error('章節沒有圖片');
 
@@ -214,9 +219,12 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
       let chapterSkipped = 0;
 
       const fetchPageTo = async (plan, retries) => {
-        const r = await fetchImageWithRetry(plan.page.url, {
+        const req = resolveImage
+          ? await resolveImage(plan.page.url, { purpose: 'page', comic, chapter: ch })
+          : { url: plan.page.url, headers: referer ? { Referer: referer } : {} };
+        const r = await fetchImageWithRetry(req.url || plan.page.url, {
           proxy, timeoutMs: 45000,
-          headers: { 'User-Agent': userAgent, Referer: referer },
+          headers: { 'User-Agent': userAgent, ...(req.headers || {}) },
         }, { retries, isCancelled });
         const tmp = plan.abs + '.part';
         await fsp.writeFile(tmp, r.buffer);
@@ -289,7 +297,7 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
         missingPages: pageErrors.map((p) => p.page).sort((a, b) => a - b),
         missingDetail: pageErrors.map((p) => ({ page: p.page, file: p.file, url: p.url, message: p.message })).sort((a, b) => a.page - b.page),
         images: okRecords,
-        chapterUrl: detail.chapterUrl || `https://mycomic.com/chapters/${ch.id}`,
+        chapterUrl: detail.chapterUrl || '',
         comicId: comic.id,
         downloadedAt: new Date().toISOString(),
       };

@@ -12,7 +12,7 @@ const { buildPdf } = require('./pdf');
  * Export the downloaded book (bookDir/manga.json) into selected formats.
  * @param {object} params { bookDir, formats:['epub','cbz','pdf'], exportDir?, proxy?, userAgent?, onProgress? }
  */
-async function exportBook({ bookDir, formats = ['epub'], exportDir, proxy = '', userAgent = '', onProgress = () => {} }) {
+async function exportBook({ bookDir, formats = ['epub'], exportDir, proxy = '', userAgent = '', resolveImage = null, onProgress = () => {} }) {
   const book = await loadBook(bookDir);
   const comic = book.comic;
   const outDir = exportDir || book.meta.downloadDir || path.dirname(bookDir);
@@ -31,7 +31,7 @@ async function exportBook({ bookDir, formats = ['epub'], exportDir, proxy = '', 
         const r = await buildEpub({
           book, outPath,
           opts: {
-            proxy, userAgent,
+            proxy, userAgent, resolveImage,
             onProgress: (p) => {
               if (p.phase === 'pages') {
                 const pct = 2 + Math.round((p.done / p.total) * 88);
