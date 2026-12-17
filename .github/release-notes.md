@@ -11,7 +11,7 @@ For manual installs or updates, choose a full package below. Both packages are f
 
 | 平台 / Platform | 安装包 / Package | 其他版本 / Alternatives |
 |---|---|---|
-| Windows（x64） | [安装版 / Installer](https://github.com/NONO-ChisaKotegawa/mycomic-downloader/releases/download/v1.6.0/MyComic-Downloader-1.6.0-Setup.exe) | [便携版 / Portable ZIP](https://github.com/NONO-ChisaKotegawa/mycomic-downloader/releases/download/v1.6.0/MyComic-Downloader-1.6.0-Portable.zip) |
+| Windows（x64） | [安装版 / Installer](https://github.com/NONO-ChisaKotegawa/mycomic-downloader/releases/download/v1.6.1/MyComic-Downloader-1.6.1-Setup.exe) | [便携版 / Portable ZIP](https://github.com/NONO-ChisaKotegawa/mycomic-downloader/releases/download/v1.6.1/MyComic-Downloader-1.6.1-Portable.zip) |
 
 - 安装版（NSIS，x64）：双击安装，支持自选安装目录、桌面与开始菜单快捷方式、自带卸载程序，默认不要求管理员权限。
 - 便携版（ZIP，x64）：解压后直接运行文件夹内的 `MyComic Downloader.exe`，无需安装。
@@ -21,7 +21,11 @@ For manual installs or updates, choose a full package below. Both packages are f
 
 ## 更新内容
 
-- 新增**禁漫天堂（`18comic.vip`）站点适配器**（`jmcomic`）：支持 `/album/{id}` 作品链接、`/photo/{id}` 阅读页链接与纯数字车号；作品页解析标题、作者、封面、标签、日期与章节；阅读页按 `page_arr` 提取全部图片；下载与补缺页时自动还原分段乱序图片为正常图片。
+- 修复通用解析把「章节链接很多、推荐封面同目录」的作品页误判为章节页的问题（实测 `https://www.311s.com/comic_13808.html` 现正确进入作品页并列出 305 章）；作品页标题优先取 `h1`。
+- 修复「开始阅读」按钮与章节链接同 URL 时覆盖真实章节名的问题，并清理响应式重复文案与链接末尾日期（实测 `https://bx.yaimer.com/manga/detail/2383` 章节显示为第01卷、第02卷等）。
+- 强化嗅探阅读的图片识别：跳过广告容器/外链跳转图片、广告域名与广告路径、小图标和横条广告；网络捕获图片仅在 DOM 无图时兜底或只补充同站图片；支持 `data-original` / `data-src` 懒加载属性。
+- 自动化测试扩展至 165 项，新增多章节页面、重复按钮章节名与广告过滤回归测试。
+- 此前 1.6.0 更新：新增**禁漫天堂（`18comic.vip`）站点适配器**（`jmcomic`）：支持 `/album/{id}` 作品链接、`/photo/{id}` 阅读页链接与纯数字车号；作品页解析标题、作者、封面、标签、日期与章节；阅读页按 `page_arr` 提取全部图片；下载与补缺页时自动还原分段乱序图片为正常图片。
 - 实测禁漫章节 111 页完整下载（0 缺页）并成功导出 EPUB / CBZ / PDF；`/photo/` 链接可正确定位到所属作品。
 - 下载流程新增来源无关的图片后处理钩子（`decodeImage`），下载器、补缺页与主进程均已接入。
 - 自动化测试扩展至 159 项，新增禁漫适配器解析、解扰算法与链接路由测试。

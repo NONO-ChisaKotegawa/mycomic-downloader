@@ -388,6 +388,20 @@ async function testGeneric() {
   ok('通用解析：章节图片提取与噪图过滤', gc.pageCount === 4 && gc.images.map((i) => i.index).join(',') === '1,2,3,4' && gc.images[0].url === 'https://example-manga.test/images/ch/42/2/001.jpg' && gc.images[1].url === 'https://example-manga.test/images/ch/42/2/002.jpg' && gc.images[2].url === 'https://example-manga.test/images/ch/42/2/003.jpg' && gc.images[3].url === 'https://cdn2.example-manga.test/pages/a/004.webp' && gc.images[3].ext === 'webp', JSON.stringify(gc.images.map((i) => i.url)));
   ok('通用解析：未识别页面返回空分类', G.analyzePage(fx('generic_unknown.html'), 'https://example-manga.test/blank').kind === '');
 
+  // 真实站点 311s：章节链接很多、推荐封面同目录，不能被误判为章节页
+  const manyUrl = 'https://www.311s.test/comic_9000.html';
+  const ma = G.analyzePage(fx('generic_many_chapters.html'), manyUrl);
+  const md = G.parseGenericDetail(fx('generic_many_chapters.html'), manyUrl, ma);
+  ok('通用解析：多章节作品页分类为 detail（推荐封面不干扰）', ma.kind === 'detail' && ma.chapterLinks.length === 24 && ma.images.length === 7 && ma.dominantCount === 7, JSON.stringify({ kind: ma.kind, links: ma.chapterLinks.length, imgs: ma.images.length, dom: ma.dominantCount }));
+  ok('通用解析：多章节作品页标题取 h1 并解析全部章节', md.title === '示例长篇' && md.chapterCount === 24 && md.chapters[0].title === '第1回 测试章节 1' && md.chapters[23].title === '第24回 测试章节 24' && md.chapters[23].id === 'https://www.311s.test/chapter_9000_324.html', JSON.stringify({ t: md.title, n: md.chapterCount, first: md.chapters[0], last: md.chapters[23] }));
+
+  // 真实站点 yaimer：顶部“开始阅读”与章节列表同链接，后面真实章节名应覆盖按钮文案；隐藏副本与日期需清理
+  const actUrl = 'https://bx.yaimer.test/manga/detail/2383';
+  const aa = G.analyzePage(fx('generic_action_duplicate.html'), actUrl);
+  const ad = G.parseGenericDetail(fx('generic_action_duplicate.html'), actUrl, aa);
+  ok('通用解析：开始阅读按钮不覆盖真实章节名', aa.kind === 'detail' && ad.chapterCount === 4 && ad.chapters.map((c) => c.title).join(',') === '第01卷,第02卷,第03卷,附篇01 放课后' && ad.chapters[0].id === 'https://bx.yaimer.test/manga/chapter/14602' && ad.chapters.every((c) => !/开始阅读|2026-12-09|第01卷第01卷/.test(c.title)), JSON.stringify(ad.chapters));
+  ok('通用解析：广告域名与广告路径图片过滤', !G.isLikelyContentImage('https://pagead2.googlesyndication.com/pagead/imgad?id=1') && !G.isLikelyContentImage('https://ad.example.test/adserver/300x250.jpg') && G.isLikelyContentImage('https://cdn.example-manga.test/reader/001.jpg'));
+
   const fetched = [];
   const mockSession = { async fetchHtml(url) {
     fetched.push(url);
@@ -425,13 +439,31 @@ async function testGeneric() {
   ok('回退路由：chapter 经服务返回图片并保持 sourceId', ch.pageCount === 4 && ch.sourceId === 'generic:example-manga.test' && ch.sourceName === 'example-manga.test');
   ok('回退路由：listSources 仍只列专用站点', svc.listSources().length === 5 && svc.listSources().some((x) => x.id === 'jmcomic'));
 
-  // 嗅探核心
+  // 嗅探核心：DOM 顺序 + 同站网络补充 + 过滤小图/blob/广告
+  const sniffPage = 'https://x.test/comic/1/chapter/2';
   const sniffed = normalizeSniffCandidates(
     [{ src: 'https://x.test/reader/1.jpg', w: 800, h: 1200 }, { src: 'https://x.test/img/logo.png', w: 100, h: 40 }, { src: 'https://x.test/reader/2.jpg', w: 0, h: 0 }, { src: 'blob:https://x.test/abc', w: 900, h: 1200 }],
     ['https://x.test/reader/1.jpg', 'https://x.test/reader/3.webp', 'https://x.test/ads/banner.jpg'],
-    chapterUrl,
+    sniffPage,
   );
-  ok('嗅探核心：DOM 顺序 + 网络补充 + 过滤小图/blob/广告', sniffed.map((i) => i.url).join('|') === 'https://x.test/reader/1.jpg|https://x.test/reader/2.jpg|https://x.test/reader/3.webp' && sniffed[2].ext === 'webp', sniffed.map((i) => i.url).join('|'));
+  ok('嗅探核心：DOM 顺序 + 同站网络补充 + 过滤小图/blob/广告', sniffed.map((i) => i.url).join('|') === 'https://x.test/reader/1.jpg|https://x.test/reader/2.jpg|https://x.test/reader/3.webp' && sniffed[2].ext === 'webp', sniffed.map((i) => i.url).join('|'));
+  const sniffAd = normalizeSniffCandidates(
+    [
+      { src: 'https://x.test/reader/1.jpg', w: 800, h: 1200 },
+      { src: 'https://x.test/files/970x120.jpg', w: 970, h: 120 },
+      { src: 'https://x.test/pic/adbox/900x1200.jpg', w: 900, h: 1200, ad: true },
+      { currentSrc: '', src: 'https://x.test/static/blank.jpg', dataOriginal: 'https://x.test/reader/lazy-4.webp', w: 0, h: 0 },
+    ],
+    ['https://pagead2.googlesyndication.com/pagead/imgad?id=abc', 'https://x.test/reader/extra-same-site.jpg', 'https://ads.other.test/reader/fake.jpg'],
+    sniffPage,
+  );
+  ok('嗅探核心：广告容器/横条广告/第三方广告被过滤，懒加载属性可用', sniffAd.map((i) => i.url).join('|') === 'https://x.test/reader/1.jpg|https://x.test/reader/lazy-4.webp|https://x.test/reader/extra-same-site.jpg', sniffAd.map((i) => i.url).join('|'));
+  const sniffFallback = normalizeSniffCandidates(
+    [],
+    ['https://pagead2.googlesyndication.com/pagead/imgad?id=x', 'https://x.test/ads/banner.jpg', 'https://x.test/reader/css-bg.webp'],
+    'https://x.test/comic/1',
+  );
+  ok('嗅探核心：DOM 无图时网络兜底仍过滤广告', sniffFallback.map((i) => i.url).join('|') === 'https://x.test/reader/css-bg.webp', sniffFallback.map((i) => i.url).join('|'));
   ok('嗅探核心：下一章链接识别', pickNextChapterUrl(chapterHtml, chapterUrl) === 'https://example-manga.test/comic/42/chapter/3', pickNextChapterUrl(chapterHtml, chapterUrl));
   ok('嗅探核心：无下一章时返回空', pickNextChapterUrl(detailHtml, detailUrl) === '' && pickNextChapterUrl(chapterHtml.replace('下一话', '返回目录').replace('/comic/42/chapter/3', '/comic/42'), chapterUrl) === '', pickNextChapterUrl(chapterHtml.replace('下一话', '返回目录'), chapterUrl));
   ok('嗅探核心：rel=next 优先', pickNextChapterUrl('<a href="/a/1">上一话</a><a rel="next" href="/a/3">继续</a><a href="/a/4">下一话</a>', 'https://example-manga.test/a/2') === 'https://example-manga.test/a/3');

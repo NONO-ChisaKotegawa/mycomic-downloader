@@ -1,18 +1,21 @@
 'use strict';
 const cheerio = require('cheerio');
-const { isLikelyContentImage, extFromUrl } = require('./sources/generic');
+const { isLikelyContentImage, extFromUrl, sameSite, hostOf } = require('./sources/generic');
 
 function norm(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
 
 /**
- * Merge DOM images (document order) with network-captured image URLs.
- * @param {Array<{src?:string,currentSrc?:string,w?:number,h?:number,alt?:string}>} domImages
+ * 合并 DOM 图片（文档顺序）与网络捕获的图片地址。
+ * 过滤规则：跳过广告容器/外链跳转（im.ad）、logo/头像/二维码、小图标、横条广告、
+ * 广告域名与广告路径；网络捕获图仅在 DOM 无图时兜底，或只补充与页面同站的地址。
+ * @param {Array<{src?:string,currentSrc?:string,dataOriginal?:string,w?:number,h?:number,aw?:number,ah?:number,alt?:string,ad?:boolean}>} domImages
  * @param {string[]} capturedUrls
  * @param {string} pageUrl
  */
 function normalizeSniffCandidates(domImages, capturedUrls, pageUrl) {
   const out = [];
   const seen = new Set();
+  const pageHost = hostOf(pageUrl);
   const push = (url, width, height) => {
     if (!url) return;
     let abs;
@@ -23,19 +26,45 @@ function normalizeSniffCandidates(domImages, capturedUrls, pageUrl) {
     seen.add(abs);
     out.push({ index: out.length + 1, url: abs, ext: extFromUrl(abs) || 'jpg', width: Math.max(0, Math.round(Number(width) || 0)), height: Math.max(0, Math.round(Number(height) || 0)) });
   };
+  const pickDomUrl = (im) => {
+    const candidates = [im.currentSrc, im.src, im.dataOriginal];
+    for (const c of candidates) {
+      const raw = String(c || '').trim();
+      if (!raw || /^(?:data:|blob:|about:)/i.test(raw)) continue;
+      let abs;
+      try { abs = new URL(raw, pageUrl).toString(); } catch (e) { continue; }
+      if (!/^https?:/i.test(abs)) continue;
+      if (!isLikelyContentImage(abs)) continue;
+      return abs;
+    }
+    return '';
+  };
   for (const im of domImages || []) {
-    const url = String((im && (im.currentSrc || im.src)) || '').trim();
-    if (!url || /^(?:data:|blob:)/i.test(url)) continue;
+    if (!im) continue;
+    if (im.ad) continue;
+    const url = pickDomUrl(im);
+    if (!url) continue;
     const alt = norm(im.alt);
-    if (alt && /logo|icon|avatar|二维码|qrcode/i.test(alt)) continue;
+    if (alt && /logo|icon|avatar|二维码|qrcode|广告/i.test(alt)) continue;
     const w = Number(im.w) || 0;
     const h = Number(im.h) || 0;
-    if ((w && w < 120) || (h && h < 120)) continue;
+    const cw = w || Number(im.aw) || 0;
+    const ch = h || Number(im.ah) || 0;
+    if ((cw && cw < 120) || (ch && ch < 120)) continue;
+    // 横条广告（如 728x90、970x90、300x100）
+    if (cw >= 250 && ch > 0 && ch <= 120 && cw / ch >= 2.4) continue;
     push(url, w, h);
   }
   for (const u of capturedUrls || []) {
     if (!u || /^(?:data:|blob:)/i.test(String(u))) continue;
-    push(u, 0, 0);
+    let abs;
+    try { abs = new URL(String(u), pageUrl).toString(); } catch (e) { continue; }
+    if (!/^https?:/i.test(abs)) continue;
+    if (out.length > 0) {
+      // 已有 DOM 图片时，只把同站网络图作为补充，丢弃第三方广告/统计图片
+      if (!pageHost || !sameSite(hostOf(abs), pageHost)) continue;
+    }
+    push(abs, 0, 0);
   }
   return out;
 }

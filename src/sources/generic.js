@@ -15,7 +15,9 @@ const { parseRuleDetail, parseRuleChapter, chooseRuleKind, ruleReferer } = requi
 const CHAPTER_TEXT_RE = /第\s*[0-9０-９零〇一二三四五六七八九十百千两]+\s*[话話回集卷章頁页节節幕篇部]|^(?:chapter|chap|ch|episode|ep|vol|volume)\s*[._-]?\s*\d+|^\d+(?:\.\d+)?$/i;
 const CHAPTER_HREF_RE = /(?:chapter|chapters|episode|chap[-_/]|ch[-_/]\d|read[-_/]|chapterid=|chapid=)/i;
 const NOISE_TEXT_RE = /^(?:首页|首頁|登录|登入|註冊|注册|排行榜|排行|分类|分類|搜索|搜尋|作者|最新|更新|评论|評論|上一[章话話页頁]|下一[章话話页頁]|目录|目錄|返回|home|login|register|search|category)$/i;
-const NOISE_IMAGE_RE = /(?:^|[\/._-])(?:logo|icon|favicon|avatar|emoji|sprite|sprites|banner|advert|ads?|loading|loader|placeholder|blank|spacer|pixel|qrcode|qr-code|qr|share|arrow|close|search|btn|button|weibo|wechat|weixin)(?:[\/._-]|$)/i;
+const ACTION_TEXT_RE = /^(?:开始阅读|立即阅读|免费阅读|在线观看|在线阅读|继续阅读|开始观看|立即观看|开始看|read(?:\s+now)?|start\s+reading|read\s+online|read\s+comic)$/i;
+const NOISE_IMAGE_RE = /(?:^|[\/._-])(?:logo|icon|favicon|avatar|emoji|sprite|sprites|banner|advert\w*|adserver|ads?|sponsor\w*|promo\w*|affiliate|loading|loader|placeholder|blank|spacer|pixel|qrcode|qr-code|qr|share|arrow|close|search|btn|button|weibo|wechat|weixin)(?:[\/._-]|$)/i;
+const AD_IMAGE_HOST_RE = /(?:^|\.)(?:doubleclick\.net|googlesyndication\.com|googletagservices\.com|googleadservices\.com|adservice\.google\.[a-z.]+|adnxs\.com|taboola\.com|outbrain\.com|criteo\.(?:com|net)|pubmatic\.com|openx\.net|rubiconproject\.com|casalemedia\.com|juicyads\.com|exoclick\.com|trafficjunky\.(?:com|net)|adsterra\.com|propellerads\.com|popads\.net|mgid\.com|revcontent\.com|zergnet\.com|7v7\.com|adform\.net|smartadserver\.com|yieldmo\.com|teads\.tv)$/i;
 const IMAGE_EXT_RE = /\.(?:jpe?g|png|webp|avif|gif|bmp)$/i;
 
 function norm(s) {
@@ -71,6 +73,7 @@ function isLikelyContentImage(url) {
   try {
     const u = new URL(String(url));
     if (!/^https?:$/.test(u.protocol)) return false;
+    if (AD_IMAGE_HOST_RE.test(u.hostname.toLowerCase())) return false;
     const pathname = u.pathname.toLowerCase();
     if (/\.(?:svg|ico)$/.test(pathname)) return false;
     if (NOISE_IMAGE_RE.test(pathname)) return false;
@@ -110,7 +113,19 @@ function metaContent($, names) {
 }
 
 function cleanChapterTitle(text) {
-  return norm(text).replace(/^[▶►▷•·\-\s]+/, '').slice(0, 120);
+  let t = norm(text).replace(/^[▶►▷•·\-\s]+/, '');
+  // 去除链接文字末尾附带的更新日期（如站点在章节名下追加 <time>2026-12-09</time>）
+  const noDate = t.replace(/\s*\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?\s*$/, '').trim();
+  if (noDate) t = noDate;
+  // 相邻两个相同标题（响应式组件同时输出可见与隐藏副本）合并为一个
+  const n = t.length;
+  if (n >= 4 && n % 2 === 0 && t.slice(0, n / 2) === t.slice(n / 2)) {
+    t = t.slice(0, n / 2);
+  } else {
+    const m = t.match(/^(.{2,})\s+\1$/);
+    if (m) t = m[1];
+  }
+  return t.slice(0, 120);
 }
 
 function collectChapterGroups($, pageUrl) {
@@ -128,6 +143,7 @@ function collectChapterGroups($, pageUrl) {
     abs.hash = '';
     const text = cleanChapterTitle($a.text() || $a.attr('title') || $a.attr('aria-label') || $a.find('img').attr('alt') || '');
     if (!text || NOISE_TEXT_RE.test(text)) return;
+    const isAction = ACTION_TEXT_RE.test(text);
     const hrefStr = abs.toString();
     if (hrefStr === pageUrl) return;
     const textIsChapter = CHAPTER_TEXT_RE.test(text);
@@ -143,19 +159,26 @@ function collectChapterGroups($, pageUrl) {
       }
       if (!/chapter|episode|list|catalog|目录|章節|章节/i.test(ctx)) return;
     }
-    if (seen.has(hrefStr)) return;
-    seen.set(hrefStr, true);
+    if (seen.has(hrefStr)) {
+      // 同一链接出现多次：后面的真实章节名覆盖前面的“开始阅读”等按钮文案
+      const prev = seen.get(hrefStr);
+      if (prev.action && !isAction) { prev.title = text; prev.action = false; }
+      return;
+    }
+    const entry = { url: hrefStr, title: text, action: isAction };
+    seen.set(hrefStr, entry);
     const key = (abs.origin + abs.pathname + abs.search)
       .replace(/[0-9a-f]{8,}/gi, '#')
       .replace(/\d+/g, '#');
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ url: hrefStr, title: text });
+    groups.get(key).push(entry);
   });
   let best = null;
   for (const [key, links] of groups) {
     if (links.length < 2) continue;
-    const chapterish = links.filter((l) => CHAPTER_TEXT_RE.test(l.title) || CHAPTER_HREF_RE.test(l.url)).length;
-    const score = links.length * 10 + chapterish;
+    const real = links.filter((l) => !l.action);
+    const chapterish = real.filter((l) => CHAPTER_TEXT_RE.test(l.title) || CHAPTER_HREF_RE.test(l.url)).length;
+    const score = real.length * 10 + links.length * 2 + chapterish;
     if (!best || score > best.score) best = { key, links, score };
   }
   return { groups, best };
@@ -213,7 +236,7 @@ function analyzePage(html, url) {
   const metaTitle = metaContent($, ['og:title', 'twitter:title']);
   const docTitle = cleanDocumentTitle($('title').first().text());
   const h1 = norm($('h1').first().text());
-  const title = metaTitle || h1 || docTitle || '';
+  const title = h1 || metaTitle || docTitle || '';
   const description = metaContent($, ['og:description', 'description']);
   const coverUrl = metaContent($, ['og:image', 'twitter:image']);
   let cover = '';
@@ -226,11 +249,14 @@ function analyzePage(html, url) {
   const imgData = collectImages($, url);
   const images = imgData.images;
   const dominantCount = imgData.dominant.count;
+  // 作品页/章节页判定：章节链接数量与图片数量对比（推荐位封面常与内容图同目录，不能只看图片聚集数）
+  const linkCount = chapterLinks.length;
+  const manyChapters = linkCount >= 5 && linkCount * 3 >= images.length;
 
   let kind = '';
-  if (chapterLinks.length >= 1 && chapterLinks.length < 2 && images.length < 3 && /第\s*\d+\s*[话話回集]/.test(chapterLinks[0].title)) {
+  if (linkCount >= 1 && linkCount < 2 && images.length < 3 && /第\s*\d+\s*[话話回集]/.test(chapterLinks[0].title)) {
     kind = 'detail';
-  } else if (chapterLinks.length >= 2 && (images.length < 3 || (dominantCount < 3 && chapterLinks.length >= 5))) {
+  } else if (linkCount >= 2 && (images.length < 3 || (dominantCount < 3 && linkCount >= 5) || manyChapters)) {
     kind = 'detail';
   } else if (images.length >= 3 && dominantCount >= 3) {
     kind = 'chapter';

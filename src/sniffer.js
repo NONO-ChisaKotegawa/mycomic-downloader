@@ -204,7 +204,42 @@ class Sniffer {
   async _collectDom() {
     if (!this.wc) return { dom: [], html: '' };
     const dom = await this.wc.executeJavaScript(
-      `Array.from(document.images || []).map((img) => ({ src: img.src || '', currentSrc: img.currentSrc || '', w: img.naturalWidth || 0, h: img.naturalHeight || 0, alt: img.alt || '' }))`,
+      `Array.from(document.images || []).map((img) => {
+        let ad = false;
+        let el = img;
+        const adRe = /(?:^|[\\s_-])(?:ads?|advert\\w*|banner|sponsor\\w*|promo\\w*|recommend\\w*|related|sidebar|share|social|comment\\w*|popup|modal|float\\w*|widget)(?:[\\s_-]|$)/i;
+        for (let k = 0; k < 8 && el && el !== document.body && el !== document.documentElement; k++) {
+          if (/^(?:HEADER|NAV|FOOTER|ASIDE)$/.test(el.tagName || '')) { ad = true; break; }
+          const cls = String(el.className || '') + ' ' + String(el.id || '');
+          if (cls.trim() && adRe.test(cls)) { ad = true; break; }
+          el = el.parentElement;
+        }
+        if (!ad) {
+          const a = img.closest ? img.closest('a[href]') : null;
+          if (a) {
+            const href = String(a.getAttribute('href') || '').trim();
+            if (href && !/^(?:javascript:|#|mailto:|tel:)/i.test(href)) {
+              try {
+                const u = new URL(href, location.href);
+                if (u.origin !== location.origin) ad = true;
+              } catch (e) { /* ignore */ }
+            }
+            if ((a.getAttribute('target') || '').toLowerCase() === '_blank') ad = true;
+            if (/sponsor|nofollow/i.test(a.getAttribute('rel') || '')) ad = true;
+          }
+        }
+        return {
+          src: img.getAttribute('src') || '',
+          currentSrc: img.currentSrc || img.src || '',
+          dataOriginal: img.getAttribute('data-original') || img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || '',
+          w: img.naturalWidth || 0,
+          h: img.naturalHeight || 0,
+          aw: Number(img.getAttribute('width')) || 0,
+          ah: Number(img.getAttribute('height')) || 0,
+          alt: img.alt || '',
+          ad: ad,
+        };
+      })`,
       true,
     ).catch(() => []);
     const html = await this.wc.executeJavaScript('document.documentElement ? document.documentElement.outerHTML : ""', true).catch(() => '');
