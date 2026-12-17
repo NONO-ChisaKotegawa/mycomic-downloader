@@ -33,6 +33,10 @@
     mgrRefreshFull: false,
     sniff: { open: false, busy: false, pageUrl: '', title: '', capturedCount: 0 },
     rules: null,
+    view: 'rank',
+    rankUrl: '',
+    rankPeriod: 'all',
+    pins: [],
   };
 
   let toastTimer = null;
@@ -46,13 +50,17 @@
 
   /* ---------------- views ---------------- */
   function switchView(name) {
+    state.view = name;
     $$('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.nav === name));
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
     if (name === 'settings') { $('#appLog').scrollTop = $('#appLog').scrollHeight; loadRules().catch(() => {}); }
+    updatePinUI();
   }
   function showDetailView() {
+    state.view = 'detail';
     $$('.nav-btn').forEach((b) => b.classList.remove('active'));
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-detail'));
+    updatePinUI();
   }
 
   /* ---------------- app log ---------------- */
@@ -67,7 +75,10 @@
 
   /* ---------------- rank ---------------- */
   async function loadRank(url) {
-    if (url) switchView('rank');
+    switchView('rank');
+    state.rankUrl = url || '';
+    state.rankPeriod = url ? '' : ($('#rankPeriod') ? $('#rankPeriod').value : 'all');
+    updatePinUI();
     const body = $('#rankBody');
     body.innerHTML = '<tr><td colspan="6" class="empty">正在加载排行榜…</td></tr>';
     try {
@@ -106,6 +117,7 @@
       const data = url ? await api.list({ url }) : await api.list({ q, page });
       const items = data.items || [];
       state.search = { q, page, maxPage: data.maxPage || 1, url, items, sourceId: data.sourceId || '' };
+      updatePinUI();
       $('#searchTitle').textContent = q ? `搜索「${q}」` : (url ? '链接列表结果' : '漫画列表');
       renderCards(items);
       if (!url && (data.maxPage || 1) > 1 && items.length) {
@@ -181,6 +193,99 @@
     }
   }
 
+  /* ---------------- pinned pages (sidebar) ---------------- */
+  const PIN_KEY = 'mc.pinnedPages';
+  function loadPins() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(PIN_KEY) || '[]');
+      state.pins = Array.isArray(arr) ? arr.filter((p) => p && p.key && p.type && p.title) : [];
+    } catch (e) { state.pins = []; }
+  }
+  function savePins() {
+    try { localStorage.setItem(PIN_KEY, JSON.stringify(state.pins)); } catch (e) { /* ignore */ }
+  }
+  function currentPagePin() {
+    if (state.view === 'detail' && state.detail) {
+      const d = state.detail;
+      const sid = d.sourceId || state.sourceId || '';
+      return { key: `comic:${sid}:${d.id}`, type: 'comic', id: String(d.id), sourceId: sid, title: d.title || String(d.id) };
+    }
+    if (state.view === 'rank') {
+      const period = state.rankPeriod || ($('#rankPeriod') ? $('#rankPeriod').value : 'all');
+      const labels = { week: '周榜', month: '月榜', all: '总榜' };
+      const url = state.rankUrl || '';
+      return { key: 'rank:' + (url || period), type: 'rank', url, period, title: '排行榜 · ' + (url ? '链接' : (labels[period] || '总榜')) };
+    }
+    if (state.view === 'search' && (state.search.q || state.search.url)) {
+      if (state.search.url) return { key: 'list:' + state.search.url, type: 'list', url: state.search.url, title: '列表结果' };
+      return { key: 'search:' + state.search.q, type: 'search', q: state.search.q, title: '搜索：' + state.search.q };
+    }
+    return null;
+  }
+  function updatePinUI() {
+    const cur = currentPagePin();
+    const btn = $('#pinBtn');
+    if (btn) {
+      const pinned = !!(cur && state.pins.some((p) => p.key === cur.key));
+      btn.disabled = !cur;
+      btn.textContent = pinned ? '📌 已固定' : '📌 固定页面';
+      btn.classList.toggle('pinned', pinned);
+      btn.title = cur ? (pinned ? '点击取消固定当前页面' : '把当前页面固定到左侧列表') : '当前页面不可固定（解析出页面后可用）';
+    }
+    renderPins();
+  }
+  function renderPins() {
+    const list = $('#pinList');
+    if (!list) return;
+    if (!state.pins.length) {
+      list.innerHTML = '<div class="pin-empty">解析出页面后点击「📌 固定页面」，即可把页面固定在这里，点击可重新打开。</div>';
+      return;
+    }
+    const cur = currentPagePin();
+    list.innerHTML = state.pins.map((p) => {
+      const active = cur && cur.key === p.key ? ' active' : '';
+      const tip = p.type === 'comic' ? '作品：' + p.title : (p.type === 'rank' ? '排行：' + p.title : '列表：' + p.title);
+      return `<div class="pin-item${active}" data-pin="${esc(p.key)}"><button class="pin-open" data-pin-open="${esc(p.key)}" title="${esc(tip)}">📌 ${esc(p.title)}</button><button class="pin-del" data-pin-del="${esc(p.key)}" title="取消固定">✕</button></div>`;
+    }).join('');
+  }
+  function togglePin() {
+    const cur = currentPagePin();
+    if (!cur) { toast('当前页面不可固定，请先解析出漫画或列表页面', 'err'); return; }
+    const i = state.pins.findIndex((p) => p.key === cur.key);
+    if (i >= 0) {
+      state.pins.splice(i, 1);
+      savePins();
+      updatePinUI();
+      toast('已取消固定', 'ok');
+      return;
+    }
+    state.pins.unshift({ ...cur, pinnedAt: Date.now() });
+    if (state.pins.length > 30) state.pins.length = 30;
+    savePins();
+    updatePinUI();
+    toast('已固定：' + cur.title, 'ok');
+  }
+  async function openPinned(key) {
+    const p = state.pins.find((x) => x.key === key);
+    if (!p) return;
+    try {
+      if (p.type === 'comic') {
+        await openComic(p.id, { sourceId: p.sourceId });
+      } else if (p.type === 'rank') {
+        if (p.period && $('#rankPeriod')) $('#rankPeriod').value = p.period;
+        await loadRank(p.url || '');
+      } else if (p.type === 'search') {
+        if ($('#searchInput')) $('#searchInput').value = p.q || '';
+        await doSearch(1);
+      } else if (p.type === 'list') {
+        await doSearch(1, p.url);
+      }
+      updatePinUI();
+    } catch (e) {
+      toast(e.message, 'err', 4500);
+    }
+  }
+
   /* ---------------- detail ---------------- */
   function ascFlatIds() {
     return state.groups.flatMap((g) => g.chapters.slice().reverse().map((c) => c.id));
@@ -206,6 +311,7 @@
   }
 
   async function openComic(id, opts = {}) {
+    state.detail = null;
     showDetailView();
     $('#detailLoading').style.display = 'inline';
     $('#detailLoading').textContent = '正在解析作品信息，请稍候…';
@@ -237,6 +343,7 @@
       $('#dlLog').innerHTML = '';
       $('#dlProgressBox').style.display = 'none';
       renderDetail();
+      updatePinUI();
       $('#detailLoading').style.display = 'none';
       $('#detailBody').style.display = 'block';
       $('#chapterList').scrollTop = 0;
@@ -1119,6 +1226,18 @@
     });
     $('#resolveBtn').addEventListener('click', resolveInput);
     $('#urlInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') resolveInput(); });
+    $('#pinBtn').addEventListener('click', togglePin);
+    $('#pinList').addEventListener('click', async (e) => {
+      const del = e.target.closest('[data-pin-del]');
+      if (del) {
+        state.pins = state.pins.filter((p) => p.key !== del.dataset.pinDel);
+        savePins();
+        updatePinUI();
+        return;
+      }
+      const open = e.target.closest('[data-pin-open]');
+      if (open) await openPinned(open.dataset.pinOpen);
+    });
     $('#backBtn').addEventListener('click', () => switchView('rank'));
     $('#descToggle').addEventListener('click', () => {
       const el = $('#comicDesc');
@@ -1340,6 +1459,7 @@
 
   async function init() {
     state.config = await api.getConfig();
+    loadPins();
     api.onAppLog(appendAppLog);
     api.onDownloadEvent(onDownloadEvent);
     api.onExportEvent(onExportEvent);
@@ -1349,6 +1469,7 @@
     fillSettings();
     loadRules();
     setSideBrowser('未连接');
+    updatePinUI();
     loadRank();
   }
   init().catch((e) => { console.error(e); toast('初始化失败：' + (e && e.message ? e.message : e), 'err', 6000); });

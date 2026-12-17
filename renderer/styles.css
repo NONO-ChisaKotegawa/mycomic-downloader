@@ -24,8 +24,8 @@ button, input, select { font-family: inherit; font-size: 14px; }
 
 /* ---------- sidebar ---------- */
 .sidebar {
-  width: 216px; flex: 0 0 216px; background: #161b27; color: #dfe5f1;
-  display: flex; flex-direction: column; padding: 18px 12px 14px;
+  width: 252px; flex: 0 0 252px; background: #161b27; color: #dfe5f1;
+  display: flex; flex-direction: column; padding: 18px 12px 14px; min-height: 0;
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 18px; }
 .brand-logo {
@@ -42,22 +42,13 @@ button, input, select { font-family: inherit; font-size: 14px; }
 .nav-btn:hover { background: rgba(255,255,255,.07); color: #fff; }
 .nav-btn.active { background: #2a3245; color: #fff; font-weight: 600; }
 .nav-ico { width: 20px; text-align: center; }
-.side-foot { margin-top: auto; padding: 10px 8px 0; border-top: 1px solid rgba(255,255,255,.08); }
+.side-foot { margin-top: 8px; padding: 10px 8px 0; border-top: 1px solid rgba(255,255,255,.08); }
 .side-status { font-size: 12px; color: #aab4c8; line-height: 1.6; }
 .side-status b { color: #e8edf7; font-weight: 600; }
 .side-tip { font-size: 11px; color: #7f8aa0; line-height: 1.55; margin-top: 8px; }
 
 /* ---------- main ---------- */
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100vh; }
-.topbar {
-  display: flex; gap: 10px; padding: 14px 22px; background: var(--panel); border-bottom: 1px solid var(--line);
-  flex: 0 0 auto;
-}
-.topbar input {
-  flex: 1; height: 38px; border: 1px solid var(--line); border-radius: 9px; padding: 0 12px; outline: none;
-  background: #f8f9fc;
-}
-.topbar input:focus { border-color: #b9c6e4; background: #fff; }
 .view { display: none; flex: 1; overflow: auto; padding: 20px 22px 40px; }
 .view.active { display: block; }
 .view-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; }
@@ -302,3 +293,36 @@ code { background: #eef1f7; padding: 1px 5px; border-radius: 4px; font-size: 12.
 .rule-meta { font-size: 12px; color: var(--muted); line-height: 1.6; word-break: break-all; margin-top: 2px; }
 .rule-err { font-size: 12.5px; color: var(--err); background: #fdf1ef; border: 1px solid #f2d2cd; border-radius: 8px; padding: 6px 10px; line-height: 1.6; word-break: break-all; }
 .rule-empty { font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+
+/* ---------- sidebar resolve & pins ---------- */
+.side-resolve { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.08); border-radius: 10px; padding: 10px; margin-bottom: 12px; }
+.side-label { font-size: 11.5px; color: #8c97ad; letter-spacing: .5px; margin-bottom: 6px; }
+.side-pin-label { margin: 0 2px 6px; }
+.side-input {
+  width: 100%; height: 34px; border-radius: 8px; border: 1px solid rgba(255,255,255,.12);
+  background: #222a3b; color: #e8edf7; padding: 0 9px; font-size: 12.5px; outline: none;
+}
+.side-input::placeholder { color: #77839a; }
+.side-input:focus { border-color: #4d6db5; background: #1d2535; }
+.side-resolve-row { display: flex; gap: 6px; margin-top: 8px; }
+.side-resolve-row .btn { flex: 1; padding: 7px 6px; font-size: 12.5px; min-width: 0; }
+.side-resolve-row .btn:not(.primary) { background: #232b3d; border-color: rgba(255,255,255,.12); color: #cfd8e8; }
+.side-resolve-row .btn:not(.primary):hover { background: #2c3650; color: #fff; }
+.side-resolve-row .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.side-resolve-row .btn.primary:hover { background: var(--accent-dark); border-color: var(--accent-dark); }
+.side-resolve-row .btn:disabled { opacity: .45; }
+.side-resolve-row .btn.pinned { background: #2e4a3a; border-color: #3f6b52; color: #cdebd9; }
+.side-pins { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; margin-top: 12px; }
+.pin-list { display: flex; flex-direction: column; gap: 4px; overflow: auto; padding: 0 2px 8px 0; flex: 1 1 auto; min-height: 0; }
+.pin-list:empty { display: none; }
+.pin-empty { font-size: 11.5px; color: #77839a; line-height: 1.55; padding: 2px; }
+.pin-item { display: flex; align-items: center; gap: 2px; background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.07); border-radius: 8px; padding: 1px 2px; }
+.pin-item.active { background: #2a3245; border-color: #3b4a68; }
+.pin-open {
+  flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; color: #cdd6e6;
+  font-size: 12.5px; line-height: 1.5; padding: 5px 6px; border-radius: 6px; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pin-open:hover { color: #fff; background: rgba(255,255,255,.06); }
+.pin-del { flex: 0 0 auto; border: 0; background: transparent; color: #8390a8; cursor: pointer; padding: 3px 6px; border-radius: 5px; font-size: 12px; }
+.pin-del:hover { color: #fff; background: rgba(217,72,59,.4); }

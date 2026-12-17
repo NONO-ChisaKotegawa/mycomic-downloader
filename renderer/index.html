@@ -16,6 +16,14 @@
         <div class="brand-sub">EPUB · CBZ · PDF</div>
       </div>
     </div>
+    <div class="side-resolve">
+      <div class="side-label">解析</div>
+      <input id="urlInput" class="side-input" type="text" spellcheck="false" title="粘贴漫画链接：默认 mycomic，也支持漫画1234网 / 漫画狗 / 拷贝漫画 / 禁漫天堂及任意站点通用解析；或输入关键词" placeholder="粘贴漫画链接 / 作品ID / 关键词">
+      <div class="side-resolve-row">
+        <button id="resolveBtn" class="btn primary">解析</button>
+        <button id="pinBtn" class="btn" title="把当前页面固定到左侧列表">📌 固定页面</button>
+      </div>
+    </div>
     <nav class="nav">
       <button class="nav-btn active" data-nav="rank"><span class="nav-ico">🏆</span>排行榜</button>
       <button class="nav-btn" data-nav="search"><span class="nav-ico">🔍</span>搜索漫画</button>
@@ -23,6 +31,10 @@
       <button class="nav-btn" data-nav="manager"><span class="nav-ico">📥</span>下载管理<span class="nav-badge" id="navMgrBadge" style="display:none">下载中</span></button>
       <button class="nav-btn" data-nav="settings"><span class="nav-ico">⚙️</span>设置</button>
     </nav>
+    <div class="side-pins">
+      <div class="side-label side-pin-label">已固定页面</div>
+      <div id="pinList" class="pin-list"></div>
+    </div>
     <div class="side-foot">
       <div class="side-status" id="sideBrowser">浏览器：<b>未连接</b></div>
       <div class="side-tip">首次使用请到「设置」完成代理与浏览器配置，并点击“测试连接”。</div>
@@ -30,11 +42,6 @@
   </aside>
 
   <main class="main">
-    <header class="topbar">
-      <input id="urlInput" type="text" placeholder="粘贴漫画链接：默认 mycomic，也支持漫画1234网 / 漫画狗 / 拷贝漫画及任意站点通用解析；或输入关键词">
-      <button id="resolveBtn" class="btn primary">解析</button>
-    </header>
-
     <!-- 排行榜 -->
     <section class="view active" id="view-rank">
       <div class="view-head">
