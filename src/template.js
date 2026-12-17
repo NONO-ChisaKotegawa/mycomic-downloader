@@ -71,7 +71,7 @@ function previewPaths({ downloadDir, chapterDirTpl, imageNameTpl, comic = {}, ch
     year: comic.year || '',
     chapter: chapter.title || '第001話',
     chapterId: chapter.id || 100001,
-    chapterIndex: 1,
+    chapterIndex: Number(chapter.comicOrder) > 0 ? Number(chapter.comicOrder) : 1,
     group: chapter.group || '單話',
     pageIndex: 1,
     page: 1,

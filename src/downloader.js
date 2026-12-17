@@ -127,6 +127,12 @@ function chapterSortKey(c) {
   return Number(c && c.orderIndex) || 0;
 }
 
+/** 章节模板序号：优先使用作品完整目录中的真实位置（comicOrder），缺省回退本批序号。 */
+function templateChapterIndex(ch, orderIndex) {
+  const co = Number(ch && ch.comicOrder);
+  return Number.isFinite(co) && co > 0 ? co : orderIndex;
+}
+
 function upsertChapter(meta, record) {
   const list = (meta.chapters || []).filter((c) => !sameId(c.id, record.id));
   list.push(record);
@@ -144,6 +150,55 @@ async function mapPool(items, limit, worker) {
     }
   });
   await Promise.all(runners);
+}
+
+/**
+ * 兼容 1.7.1 及更早版本生成的旧目录名（例如第二批仍命名为 001 - 第172话）：
+ * 若章节已有全局 comicOrder 且旧目录唯一、新目录不存在，则把旧目录重命名为按真实章节序号命名的目录，
+ * 并同步更新 manga.json 的 dir 字段。重命名失败或冲突时保持原样。
+ */
+function migrateChapterDirs({ meta, comic, downloadDir, prevBase, chapterDirTpl }) {
+  if (!meta || !Array.isArray(meta.chapters) || !meta.chapters.length) return 0;
+  if (/\{chapterTotal(?::\d+)?\}/.test(String(chapterDirTpl || ''))) return 0;
+  const dirCounts = new Map();
+  for (const c of meta.chapters) {
+    const key = String((c && c.dir) || '').toLowerCase();
+    dirCounts.set(key, (dirCounts.get(key) || 0) + 1);
+  }
+  const base = prevBase || downloadDir;
+  const co = meta.comic || {};
+  let moved = 0;
+  for (const rec of meta.chapters) {
+    const orderIdx = Number(rec && rec.comicOrder);
+    if (!Number.isFinite(orderIdx) || orderIdx <= 0) continue;
+    const oldRel = String(rec.dir || '');
+    if (!oldRel) continue;
+    if ((dirCounts.get(oldRel.toLowerCase()) || 0) > 1) continue;
+    const vars = {
+      comic: comic.title || co.title || '',
+      source: comic.sourceName || comic.sourceId || co.sourceName || co.sourceId || '',
+      sourceId: comic.sourceId || co.sourceId || '',
+      author: comic.author || (comic.authors || [])[0] || co.author || '',
+      year: comic.year || co.year || '',
+      chapter: rec.title || '',
+      chapterId: rec.id,
+      chapterIndex: orderIdx,
+      group: rec.group || '',
+    };
+    let newRel;
+    try { newRel = T.renderChapterDir(chapterDirTpl, vars); } catch (e) { continue; }
+    if (newRel.toLowerCase() === oldRel.toLowerCase()) continue;
+    const oldAbs = path.isAbsolute(oldRel) ? oldRel : path.join(base, ...oldRel.split('/'));
+    const newAbs = path.join(downloadDir, ...newRel.split('/'));
+    try {
+      if (!fs.existsSync(oldAbs) || fs.existsSync(newAbs)) continue;
+      fs.mkdirSync(path.dirname(newAbs), { recursive: true });
+      fs.renameSync(oldAbs, newAbs);
+      rec.dir = newRel;
+      moved++;
+    } catch (e) { /* 保持原样 */ }
+  }
+  return moved;
 }
 
 /**
@@ -172,11 +227,13 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
   const bookDir = bookDirFor(downloadDir, comic);
   fs.mkdirSync(bookDir, { recursive: true });
   let meta = readMeta(bookDir);
+  const prevBase = meta && meta.downloadDir ? meta.downloadDir : downloadDir;
   if (!meta || !meta.comic || !sameId(meta.comic.id, comic.id)) {
     meta = { schema: 1, downloadDir, comic: comicMeta(comic), chapters: [], updatedAt: new Date().toISOString() };
   } else {
     meta.downloadDir = downloadDir; // keep current base dir
     meta.comic = { ...meta.comic, ...comicMeta(comic) };
+    if (migrateChapterDirs({ meta, comic, downloadDir, prevBase, chapterDirTpl })) meta.updatedAt = new Date().toISOString();
   }
   writeMetaAtomic(bookDir, meta);
 
@@ -197,7 +254,7 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
         year: comic.year || '',
         chapter: ch.title || '',
         chapterId: ch.id,
-        chapterIndex: orderIndex,
+        chapterIndex: templateChapterIndex(ch, orderIndex),
         chapterTotal: chapters.length,
         group: ch.group || '',
       };
@@ -340,5 +397,5 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
 }
 
 module.exports = {
-  downloadComic, fetchImageWithRetry, httpGetBuffer, bookDirFor, readMeta, writeMetaAtomic, DEFAULT_UA, sameId, chapterSortKey,
+  downloadComic, fetchImageWithRetry, httpGetBuffer, bookDirFor, readMeta, writeMetaAtomic, DEFAULT_UA, sameId, chapterSortKey, templateChapterIndex,
 };

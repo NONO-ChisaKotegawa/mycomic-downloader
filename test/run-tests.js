@@ -74,6 +74,8 @@ function testTemplate() {
   ok('来源模板变量', T.renderChapterDir('{source}/{sourceId}/{comic}/{chapterIndex:2}', { comic: '作品', source: '漫画狗', sourceId: 'dogemanga', chapter: '第1话', chapterIndex: 1 }) === '漫画狗/dogemanga/作品/01');
   const pvs = T.previewPaths({ downloadDir: 'D:/dl', chapterDirTpl: '{source}/{comic}', imageNameTpl: '{pageIndex:3}', comic: { title: '作品', sourceName: '拷贝漫画', sourceId: 'copy4000' }, chapter: { id: 'x/y', title: '第1话' } });
   ok('路径预览支持来源变量', pvs.relDir === '拷贝漫画/作品' && pvs.fileName === '001.jpg');
+  const pvo = T.previewPaths({ downloadDir: 'D:/dl', chapterDirTpl: '{comic}/{chapterIndex:3} - {chapter}', imageNameTpl: '{pageIndex:3}', comic: { title: '作品' }, chapter: { id: 'a/b', title: '第172话', comicOrder: 172 } });
+  ok('路径预览按真实章节序号（comicOrder）', pvo.relDir === '作品/172 - 第172话', pvo.relDir);
 }
 
 async function testExport() {
@@ -696,6 +698,7 @@ async function testMultiBatch() {
     ok('分批下载：三种格式导出全部 3 章', exp.errors.length === 0 && exp.results.filter((r) => r.format === 'cbz').length === 3 && exp.results.filter((r) => r.format === 'epub' && r.chapters === 3 && r.pages === 3).length === 1 && exp.results.filter((r) => r.format === 'pdf' && r.pages === 3).length === 1, JSON.stringify(exp.results.map((r) => [r.format, r.chapters, r.pages])));
     const cbzNames = exp.results.filter((r) => r.format === 'cbz').map((r) => path.basename(r.path)).sort();
     ok('分批下载：CBZ 文件名按全局章节序号排列', cbzNames.join('|') === '多批测试漫画 - 001 第01话.cbz|多批测试漫画 - 002 第02话.cbz|多批测试漫画 - 003 第03话.cbz', cbzNames.join('|'));
+    ok('分批下载：目录名按真实章节顺序编号', meta.chapters.map((c) => c.dir).join('|') === '多批测试漫画/001 - 第01话|多批测试漫画/002 - 第02话|多批测试漫画/003 - 第03话', meta.chapters.map((c) => c.dir).join('|'));
 
     // 数字 ID：先下第 2 章再下第 1 章，最终导出按作品章节顺序（comicOrder）而非批次顺序
     const comic2 = { id: 77001, title: '数字ID多批测试', author: '作者乙', sourceId: 'mycomic', sourceName: 'mycomic' };
@@ -706,6 +709,24 @@ async function testMultiBatch() {
     ok('分批下载：数字 ID 两批合并并按 comicOrder 排序', meta2.chapters.length === 2 && meta2.chapters.map((c) => c.title).join(',') === '第一话,第二话' && meta2.chapters.every((c) => c.comicOrder > 0), JSON.stringify(meta2.chapters.map((c) => [c.id, c.orderIndex, c.comicOrder])));
     const book2 = await loadBook(bookDir2);
     ok('分批下载：数字 ID 导出顺序按 comicOrder', book2.chapters.map((c) => c.title).join(',') === '第一话,第二话');
+    ok('分批下载：数字 ID 目录名按真实章节序号（先下第 2 章仍为 002）', book2.chapters[0].dir === '数字ID多批测试/001 - 第一话' && book2.chapters[1].dir === '数字ID多批测试/002 - 第二话', book2.chapters.map((c) => c.dir).join('|'));
+
+    // 旧版本生成的错位目录：下载新章节时自动重命名为真实章节序号，已下载图片保持可用
+    const comic3 = { id: 'migslug', title: '旧目录迁移测试', author: '作者丙', sourceId: 'copy4000', sourceName: '拷贝漫画' };
+    const bookDir3 = path.join(dlDir, comic3.title);
+    const oldDir = path.join(bookDir3, '001 - 第172话');
+    fs.mkdirSync(oldDir, { recursive: true });
+    fs.writeFileSync(path.join(oldDir, '001.png'), png);
+    const oldMeta = {
+      schema: 1, downloadDir: dlDir, comic: { id: 'migslug', title: comic3.title, author: '作者丙', sourceId: 'copy4000', sourceName: '拷贝漫画' }, updatedAt: new Date().toISOString(),
+      chapters: [{ id: 'migslug/ch-172', title: '第172话', group: '章節', orderIndex: 1, comicOrder: 172, dir: '旧目录迁移测试/001 - 第172话', pageCount: 1, expectedPages: 1, missingPages: [], images: [{ index: 1, file: '001.png', ext: 'png', width: 12, height: 16 }] }],
+    };
+    fs.writeFileSync(path.join(bookDir3, 'manga.json'), JSON.stringify(oldMeta, null, 2));
+    await downloadComic({ comic: comic3, chapters: [{ id: 'migslug/ch-173', title: '第173话', group: '章節', comicOrder: 173 }], options: opts, service: fakeSvc });
+    const meta3 = readMeta(bookDir3);
+    const rec172 = meta3.chapters.find((c) => c.id === 'migslug/ch-172');
+    ok('旧目录迁移：按 comicOrder 重命名旧目录并保留文件', rec172.dir === '旧目录迁移测试/172 - 第172话' && fs.existsSync(path.join(bookDir3, '172 - 第172话', '001.png')) && !fs.existsSync(path.join(bookDir3, '001 - 第172话')), JSON.stringify(rec172.dir));
+    ok('旧目录迁移：新章节按真实序号 173 命名', meta3.chapters.find((c) => c.id === 'migslug/ch-173').dir === '旧目录迁移测试/173 - 第173话', meta3.chapters.map((c) => c.dir).join('|'));
   } finally {
     srv.close();
   }

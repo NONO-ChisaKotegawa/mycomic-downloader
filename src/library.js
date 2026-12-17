@@ -7,10 +7,10 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
-const { readMeta, writeMetaAtomic, fetchImageWithRetry, DEFAULT_UA } = require('./downloader');
+const { readMeta, writeMetaAtomic, fetchImageWithRetry, DEFAULT_UA, chapterSortKey } = require('./downloader');
 
 function summarizeBook(bookDir, meta, mtimeMs) {
-  const chapters = (meta.chapters || []).slice().sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
+  const chapters = (meta.chapters || []).slice().sort((a, b) => chapterSortKey(a) - chapterSortKey(b) || (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0));
   let pageCount = 0;
   let missingPages = 0;
   let expectedPages = 0;

@@ -301,6 +301,21 @@
   function orderedSelected() {
     return displayFlat().filter((c) => c.available && state.checked.has(c.id));
   }
+  function canonicalOrderMap() {
+    const map = new Map();
+    let n = 0;
+    for (const g of state.groups) {
+      for (const c of (g.chapters || []).slice().reverse()) {
+        const key = String(c.id);
+        if (!map.has(key)) map.set(key, ++n);
+      }
+    }
+    for (const c of state.chapterMap.values()) {
+      const key = String(c.id);
+      if (!map.has(key)) map.set(key, ++n);
+    }
+    return map;
+  }
   function comicPayload(d) {
     return {
       id: d.id, title: d.title, author: d.author, authors: d.authors, tags: d.tags, region: d.region,
@@ -463,13 +478,14 @@
       const seq = ++previewSeq;
       const selected = orderedSelected();
       const ch = selected[0] || displayFlat().find((c) => c.available) || { id: 0, title: '第001话', group: '' };
+      const chWithOrder = { ...ch, comicOrder: canonicalOrderMap().get(String(ch.id)) || 0 };
       try {
         const r = await api.previewPaths({
           downloadDir: $('#dlDir').value.trim() || state.config.downloadDir || '',
           chapterDirTpl: $('#chapterDirTpl').value.trim() || '{comic}/{chapterIndex:3} - {chapter}',
           imageNameTpl: $('#imageNameTpl').value.trim() || '{pageIndex:3}',
           comic: state.detail,
-          chapter: ch,
+          chapter: chWithOrder,
           ext: 'jpg',
         });
         if (seq === previewSeq) el.textContent = r.fullPath;
@@ -548,7 +564,7 @@
     setDownloadUI(true);
     state.dlCtx = { total: ordered.length, index: 0, pages: 0 };
     const comic = comicPayload(state.detail);
-    const allOrder = new Map(displayFlat().map((c, i) => [String(c.id), i + 1]));
+    const allOrder = canonicalOrderMap();
     try {
       const res = await api.downloadStart({
         comic,
