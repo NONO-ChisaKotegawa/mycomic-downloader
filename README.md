@@ -2,7 +2,7 @@
 
 MyComic 下载器是一款 Windows 漫画下载与离线导出工具：抓取作品信息与章节图片，按自定义目录顺序和命名模板下载，并可一次导出 EPUB、CBZ、PDF。**软件默认使用 [mycomic.com](https://mycomic.com)（MYCOMIC - 我的漫畫）作为下载来源**；您也可以粘贴其他受支持漫画网站的链接，程序会按域名自动识别站点并解析；对于未内置的任意公开漫画网站，还可以使用通用解析或「嗅探阅读」兜底。
 
-设计上参考了 [Kyosee/VeneraX](https://github.com/Kyosee/VeneraX) 的「作品 → 章节 → 页面」管理思路。本项目是独立的 Electron 桌面下载器，并非 VeneraX 插件或源码移植。
+
 
 ## 软件介绍
 
