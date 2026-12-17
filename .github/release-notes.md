@@ -11,7 +11,7 @@ For manual installs or updates, choose a full package below. Both packages are f
 
 | 平台 / Platform | 安装包 / Package | 其他版本 / Alternatives |
 |---|---|---|
-| Windows（x64） | [安装版 / Installer](https://github.com/NONO-ChisaKotegawa/mycomic-downloader/releases/download/v1.7.0/MyComic-Downloader-1.7.0-Setup.exe) | [便携版 / Portable ZIP](https://github.com/NONO-ChisaKotegawa/mycomic-downloader/releases/download/v1.7.0/MyComic-Downloader-1.7.0-Portable.zip) |
+| Windows（x64） | [安装版 / Installer](https://github.com/NONO-ChisaKotegawa/mycomic-downloader/releases/download/v1.7.1/MyComic-Downloader-1.7.1-Setup.exe) | [便携版 / Portable ZIP](https://github.com/NONO-ChisaKotegawa/mycomic-downloader/releases/download/v1.7.1/MyComic-Downloader-1.7.1-Portable.zip) |
 
 - 安装版（NSIS，x64）：双击安装，支持自选安装目录、桌面与开始菜单快捷方式、自带卸载程序，默认不要求管理员权限。
 - 便携版（ZIP，x64）：解压后直接运行文件夹内的 `MyComic Downloader.exe`，无需安装。
@@ -21,7 +21,9 @@ For manual installs or updates, choose a full package below. Both packages are f
 
 ## 更新内容
 
-- **左侧解析界面与固定页面**：左侧栏新增「解析」输入框、解析按钮与「📌 固定页面」按钮；解析出的作品详情、排行榜、搜索/列表结果可固定到左侧「已固定页面」列表，点击重新打开、点「✕」取消固定，固定项保存在本机并在重启后保留（最多 30 项）。
+- **修复分批下载导出仅识别最后一批章节**：同一作品分两次下载时，第二次下载会因字符串型作品 ID 的数值比较结果为 `NaN` 而重置 `manga.json`，只保留最后一批章节。现改为字符串 ID 比较，分批下载会合并到同一份作品记录，并按章节在作品目录中的全局位置（`comicOrder`）排序；EPUB / CBZ / PDF 可导出全部分批下载的章节，CBZ 文件名使用全局序号。已有旧数据的作品重新下载此前批次可补齐记录（已存在图片会被跳过）。
+- 自动化测试扩展至 173 项，新增多批次下载合并、去重、排序与三格式导出测试。
+- 1.7.0 更新：**左侧解析界面与固定页面**：左侧栏新增「解析」输入框、解析按钮与「📌 固定页面」按钮；解析出的作品详情、排行榜、搜索/列表结果可固定到左侧「已固定页面」列表，点击重新打开、点「✕」取消固定，固定项保存在本机并在重启后保留（最多 30 项）。
 - 移除原顶部解析栏，界面空间全部用于内容区。
 - 1.6.1 更新：修复通用解析把「章节链接很多、推荐封面同目录」的作品页误判为章节页的问题（实测 `https://www.311s.com/comic_13808.html` 现正确进入作品页并列出 305 章）；作品页标题优先取 `h1`。
 - 修复「开始阅读」按钮与章节链接同 URL 时覆盖真实章节名的问题，并清理响应式重复文案与链接末尾日期（实测 `https://bx.yaimer.com/manga/detail/2383` 章节显示为第01卷、第02卷等）。

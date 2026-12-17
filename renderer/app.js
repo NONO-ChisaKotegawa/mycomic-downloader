@@ -548,10 +548,11 @@
     setDownloadUI(true);
     state.dlCtx = { total: ordered.length, index: 0, pages: 0 };
     const comic = comicPayload(state.detail);
+    const allOrder = new Map(displayFlat().map((c, i) => [String(c.id), i + 1]));
     try {
       const res = await api.downloadStart({
         comic,
-        chapters: ordered.map((c) => ({ id: c.id, title: c.title, group: c.group || '' })),
+        chapters: ordered.map((c) => ({ id: c.id, title: c.title, group: c.group || '', comicOrder: allOrder.get(String(c.id)) || 0 })),
         options: { downloadDir, chapterDirTpl, imageNameTpl, concurrency },
       });
       setDownloadUI(false);

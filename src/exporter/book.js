@@ -3,7 +3,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const sharp = require('sharp');
-const { readMeta, fetchImageWithRetry, DEFAULT_UA } = require('../downloader');
+const { readMeta, fetchImageWithRetry, DEFAULT_UA, chapterSortKey } = require('../downloader');
 
 async function probeImage(buffer) {
   try {
@@ -23,7 +23,7 @@ async function loadBook(bookDir) {
   if (!meta || !meta.comic) throw new Error('找不到 manga.json，請先下載章節');
   const base = meta.downloadDir || path.dirname(bookDir);
   const chapters = [];
-  for (const rec of (meta.chapters || []).slice().sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0))) {
+  for (const rec of (meta.chapters || []).slice().sort((a, b) => chapterSortKey(a) - chapterSortKey(b) || (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0))) {
     const absDir = path.isAbsolute(rec.dir) ? rec.dir : path.join(base, ...String(rec.dir).split('/'));
     const images = [];
     for (const img of rec.images || []) {

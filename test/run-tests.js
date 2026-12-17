@@ -659,10 +659,63 @@ async function testJmcomic() {
   ok('禁漫：服务按来源调用解扰钩子（无需解扰数据保持原样）', (await svc.decodeImage(little, { url: 'https://cdn-msp.18comic.vip/media/photos/100000/00001.webp', ext: 'webp' }, { comic: { sourceId: 'jmcomic' } })) === little);
 }
 
+
+async function testMultiBatch() {
+  section('分批次下载合并与跨批次导出顺序');
+  const http = require('http');
+  const { downloadComic, readMeta } = require('../src/downloader');
+  const { loadBook } = require('../src/exporter/book');
+  const png = await sharp({ create: { width: 12, height: 16, channels: 3, background: { r: 90, g: 140, b: 210 } } }).png().toBuffer();
+  const srv = http.createServer((req, res) => {
+    if (String(req.url).startsWith('/img/')) { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(png); return; }
+    res.writeHead(404); res.end();
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = 'http://127.0.0.1:' + srv.address().port;
+  const fakeSvc = { async chapter(id) { return { chapterTitle: String(id), images: [{ index: 1, url: `${base}/img/${encodeURIComponent(String(id))}.png`, ext: 'png', width: 12, height: 16 }] }; } };
+  const tmp = path.join(os.tmpdir(), 'mycomic-batch-test-' + Date.now());
+  const dlDir = path.join(tmp, 'library');
+  const opts = { downloadDir: dlDir, chapterDirTpl: '{comic}/{chapterIndex:3} - {chapter}', imageNameTpl: '{pageIndex:3}', concurrency: 1, proxy: '', userAgent: 'test', referer: '' };
+  try {
+    // 字符串 ID（如 copy4000 的 slug 与 slug/uuid）：两批下载必须合并到同一 manga.json
+    const comic = { id: 'mod', title: '多批测试漫画', author: '作者甲', sourceId: 'copy4000', sourceName: '拷贝漫画', url: 'https://copy4000.com/comic/mod' };
+    const bookDir = path.join(dlDir, comic.title);
+    await downloadComic({ comic, chapters: [{ id: 'mod/ch-a', title: '第01话', group: '章節', comicOrder: 1 }, { id: 'mod/ch-b', title: '第02话', group: '章節', comicOrder: 2 }], options: opts, service: fakeSvc });
+    let meta = readMeta(bookDir);
+    ok('分批下载：第一批写入 2 章', meta && meta.comic.id === 'mod' && meta.chapters.length === 2 && meta.chapters[0].comicOrder === 1 && meta.chapters[1].comicOrder === 2, JSON.stringify(meta && meta.chapters.map((c) => [c.id, c.comicOrder])));
+    await downloadComic({ comic, chapters: [{ id: 'mod/ch-c', title: '第03话', group: '章節', comicOrder: 3 }], options: opts, service: fakeSvc });
+    meta = readMeta(bookDir);
+    ok('分批下载：第二批追加而非覆盖（字符串 ID 不重置）', meta.chapters.length === 3 && meta.chapters.map((c) => c.title).join(',') === '第01话,第02话,第03话' && meta.comic.id === 'mod', JSON.stringify(meta.chapters.map((c) => [c.id, c.orderIndex, c.comicOrder])));
+    // 重复下载同一章不产生重复记录
+    await downloadComic({ comic, chapters: [{ id: 'mod/ch-c', title: '第03话', group: '章節', comicOrder: 3 }], options: opts, service: fakeSvc });
+    meta = readMeta(bookDir);
+    ok('分批下载：重复章节按字符串 ID 去重', meta.chapters.length === 3 && meta.chapters.filter((c) => c.id === 'mod/ch-c').length === 1, JSON.stringify(meta.chapters.map((c) => c.id)));
+    const book = await loadBook(bookDir);
+    ok('分批下载：导出读取全部 3 章且顺序正确', book.chapters.length === 3 && book.chapters.map((c) => c.title).join(',') === '第01话,第02话,第03话' && book.chapters.every((c) => c.images.length === 1), JSON.stringify(book.chapters.map((c) => [c.title, c.comicOrder])));
+    const exp = await exportBook({ bookDir, formats: ['cbz', 'epub', 'pdf'], exportDir: path.join(tmp, 'export'), proxy: '', userAgent: 'test' });
+    ok('分批下载：三种格式导出全部 3 章', exp.errors.length === 0 && exp.results.filter((r) => r.format === 'cbz').length === 3 && exp.results.filter((r) => r.format === 'epub' && r.chapters === 3 && r.pages === 3).length === 1 && exp.results.filter((r) => r.format === 'pdf' && r.pages === 3).length === 1, JSON.stringify(exp.results.map((r) => [r.format, r.chapters, r.pages])));
+    const cbzNames = exp.results.filter((r) => r.format === 'cbz').map((r) => path.basename(r.path)).sort();
+    ok('分批下载：CBZ 文件名按全局章节序号排列', cbzNames.join('|') === '多批测试漫画 - 001 第01话.cbz|多批测试漫画 - 002 第02话.cbz|多批测试漫画 - 003 第03话.cbz', cbzNames.join('|'));
+
+    // 数字 ID：先下第 2 章再下第 1 章，最终导出按作品章节顺序（comicOrder）而非批次顺序
+    const comic2 = { id: 77001, title: '数字ID多批测试', author: '作者乙', sourceId: 'mycomic', sourceName: 'mycomic' };
+    const bookDir2 = path.join(dlDir, comic2.title);
+    await downloadComic({ comic: comic2, chapters: [{ id: 5002, title: '第二话', comicOrder: 2 }], options: opts, service: fakeSvc });
+    await downloadComic({ comic: comic2, chapters: [{ id: 5001, title: '第一话', comicOrder: 1 }], options: opts, service: fakeSvc });
+    const meta2 = readMeta(bookDir2);
+    ok('分批下载：数字 ID 两批合并并按 comicOrder 排序', meta2.chapters.length === 2 && meta2.chapters.map((c) => c.title).join(',') === '第一话,第二话' && meta2.chapters.every((c) => c.comicOrder > 0), JSON.stringify(meta2.chapters.map((c) => [c.id, c.orderIndex, c.comicOrder])));
+    const book2 = await loadBook(bookDir2);
+    ok('分批下载：数字 ID 导出顺序按 comicOrder', book2.chapters.map((c) => c.title).join(',') === '第一话,第二话');
+  } finally {
+    srv.close();
+  }
+}
+
 (async () => {
   await testParsers();
   testTemplate();
   await testExport();
+  await testMultiBatch();
   await testLibrary();
   await testSources();
   await testMoreSources();

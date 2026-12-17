@@ -45,7 +45,7 @@ async function buildCbz({ book, exportDir, opts = {} }) {
 </ComicInfo>
 `;
     zip.file('ComicInfo.xml', info);
-    const baseName = `${T.safeName(comic.title)} - ${pad(ch.orderIndex || cno)} ${T.safeName(ch.title)}`;
+    const baseName = `${T.safeName(comic.title)} - ${pad(ch.comicOrder || ch.orderIndex || cno)} ${T.safeName(ch.title)}`;
     let outPath = path.join(exportDir, `${baseName}.cbz`);
     let n = 2;
     while (used.has(outPath.toLowerCase())) outPath = path.join(exportDir, `${baseName} (${n++}).cbz`);

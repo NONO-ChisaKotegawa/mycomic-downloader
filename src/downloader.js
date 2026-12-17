@@ -117,10 +117,20 @@ function writeMetaAtomic(bookDir, meta) {
   fs.renameSync(tmp, p);
 }
 
+function sameId(a, b) {
+  return String(a == null ? '' : a) === String(b == null ? '' : b);
+}
+
+function chapterSortKey(c) {
+  const co = Number(c && c.comicOrder);
+  if (Number.isFinite(co) && co > 0) return co;
+  return Number(c && c.orderIndex) || 0;
+}
+
 function upsertChapter(meta, record) {
-  const list = (meta.chapters || []).filter((c) => Number(c.id) !== Number(record.id));
+  const list = (meta.chapters || []).filter((c) => !sameId(c.id, record.id));
   list.push(record);
-  list.sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
+  list.sort((a, b) => chapterSortKey(a) - chapterSortKey(b) || (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0));
   meta.chapters = list;
 }
 
@@ -162,7 +172,7 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
   const bookDir = bookDirFor(downloadDir, comic);
   fs.mkdirSync(bookDir, { recursive: true });
   let meta = readMeta(bookDir);
-  if (!meta || !meta.comic || Number(meta.comic.id) !== Number(comic.id)) {
+  if (!meta || !meta.comic || !sameId(meta.comic.id, comic.id)) {
     meta = { schema: 1, downloadDir, comic: comicMeta(comic), chapters: [], updatedAt: new Date().toISOString() };
   } else {
     meta.downloadDir = downloadDir; // keep current base dir
@@ -288,11 +298,13 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
         throw new Error(`全部 ${pagePlans.length} 頁下載失敗：${pageErrors[0] ? pageErrors[0].message : '未知錯誤'}`);
       }
 
+      const comicOrder = Number(ch.comicOrder) > 0 ? Number(ch.comicOrder) : 0;
       const record = {
         id: ch.id,
         title: ch.title || detail.chapterTitle || '',
         group: ch.group || '',
         orderIndex,
+        comicOrder,
         dir: dirRel,
         pageCount: okRecords.length,
         expectedPages: pagePlans.length,
@@ -328,5 +340,5 @@ async function downloadComic({ comic, chapters, options, service, hooks = {} }) 
 }
 
 module.exports = {
-  downloadComic, fetchImageWithRetry, httpGetBuffer, bookDirFor, readMeta, writeMetaAtomic, DEFAULT_UA,
+  downloadComic, fetchImageWithRetry, httpGetBuffer, bookDirFor, readMeta, writeMetaAtomic, DEFAULT_UA, sameId, chapterSortKey,
 };
