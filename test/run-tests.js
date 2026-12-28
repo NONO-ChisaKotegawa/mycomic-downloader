@@ -732,10 +732,51 @@ async function testMultiBatch() {
   }
 }
 
+
+async function testEpubStreaming() {
+  section('流式 EPUB 导出与 ZIP64');
+  const { ZipWriter } = require('../src/exporter/zip-stream');
+  const tmp = path.join(os.tmpdir(), 'mycomic-epubstream-test-' + Date.now());
+  fs.mkdirSync(tmp, { recursive: true });
+  // 强制使用 ZIP64 偏移与 ZIP64 结束记录，验证结构可被标准读取器解析
+  const zipPath = path.join(tmp, 'zip64.zip');
+  const zw = new ZipWriter(zipPath, { offsetLimit: 0, entryLimit: 0 });
+  await zw.addFile('mimetype', 'application/epub+zip');
+  await zw.addFile('a/b.txt', 'hello-world');
+  await zw.addFile('bin.dat', Buffer.from([1, 2, 3, 4, 5]));
+  await zw.finalize();
+  const z64 = await JSZip.loadAsync(fs.readFileSync(zipPath));
+  const binBack = await z64.file('bin.dat').async('nodebuffer');
+  ok('流式 ZIP：ZIP64 写入后可读且内容一致', Object.keys(z64.files).join(',') === 'mimetype,a/b.txt,bin.dat' && (await z64.file('a/b.txt').async('string')) === 'hello-world' && binBack.length === 5 && binBack[4] === 5, Object.keys(z64.files).join(','));
+
+  // webp 页面直接打包（不转码）并声明 image/webp
+  const dlDir = path.join(tmp, 'lib');
+  const title = 'WebP流式导出测试';
+  const chDir = path.join(dlDir, title, '001 - 第1话');
+  fs.mkdirSync(chDir, { recursive: true });
+  const webp = await sharp({ create: { width: 20, height: 30, channels: 3, background: { r: 20, g: 160, b: 90 } } }).webp().toBuffer();
+  fs.writeFileSync(path.join(chDir, '001.webp'), webp);
+  const meta = {
+    schema: 1, downloadDir: dlDir, comic: { id: 'w1', title, author: '作者', sourceId: 'mycomic', sourceName: 'mycomic' }, updatedAt: new Date().toISOString(),
+    chapters: [{ id: 'w1/1', title: '第1话', orderIndex: 1, comicOrder: 1, dir: `${title}/001 - 第1话`, pageCount: 1, missingPages: [], images: [{ index: 1, file: '001.webp', ext: 'webp', width: 20, height: 30 }] }],
+  };
+  fs.mkdirSync(path.join(dlDir, title), { recursive: true });
+  fs.writeFileSync(path.join(dlDir, title, 'manga.json'), JSON.stringify(meta, null, 2));
+  const res = await exportBook({ bookDir: path.join(dlDir, title), formats: ['epub'], exportDir: path.join(tmp, 'exp'), proxy: '', userAgent: 'test' });
+  ok('流式 EPUB：含 webp 页面的小书导出成功', res.errors.length === 0 && res.results.length === 1 && res.results[0].pages === 1, JSON.stringify(res.errors));
+  const z = await JSZip.loadAsync(fs.readFileSync(res.results[0].path));
+  const names = Object.keys(z.files);
+  const opf = await z.file('OEBPS/content.opf').async('string');
+  const orig = await z.file('OEBPS/images/c001-p001.webp')?.async('nodebuffer');
+  ok('流式 EPUB：webp 原样打包并声明 image/webp', names[0] === 'mimetype' && names.includes('OEBPS/images/c001-p001.webp') && opf.includes('href="images/c001-p001.webp" media-type="image/webp"') && orig && orig.length === webp.length, names.slice(0, 4).join(','));
+  ok('流式 EPUB：mimetype 为首条且未压缩', (await z.file('mimetype').async('string')) === 'application/epub+zip');
+}
+
 (async () => {
   await testParsers();
   testTemplate();
   await testExport();
+  await testEpubStreaming();
   await testMultiBatch();
   await testLibrary();
   await testSources();

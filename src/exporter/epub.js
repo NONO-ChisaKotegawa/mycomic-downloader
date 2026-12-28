@@ -3,11 +3,13 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
-const JSZip = require('jszip');
+const { ZipWriter } = require('./zip-stream');
 const { fetchCover, probeImage, toJpeg } = require('./book');
 const { escXml: esc, pad, mediaType } = require('./xml');
 
 const MAX_PAGE_LINKS = 2500; // beyond this, TOC lists chapters only (keeps nav usable)
+const PASS_IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp']);
+
 function uuidFrom(seed) {
   const h = crypto.createHash('md5').update(String(seed)).digest('hex');
   return `urn:uuid:${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
@@ -33,8 +35,22 @@ function pageXhtml({ title, imgHref, width, height, alt }) {
 `;
 }
 
+const PAGE_CSS = `@charset "utf-8";
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+.page-body { display: block; }
+.page { width: 100%; height: 100%; }
+.page-img { display: block; width: 100%; height: 100%; object-fit: contain; }
+`;
+
+const CONTAINER_XML = `<?xml version="1.0" encoding="utf-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>
+`;
+
 /**
  * Build a single-file fixed-layout EPUB 3 (with NCX for EPUB2 readers) for the whole downloaded book.
+ * 采用流式 ZIP 写入：逐页读图写盘后立即释放缓冲区，支持数万页 / 数 GB 的作品导出。
  * @param {object} params
  * @param {object} params.book       result of loadBook()
  * @param {string} params.outPath    output .epub path
@@ -46,95 +62,88 @@ async function buildEpub({ book, outPath, opts = {} }) {
   const totalPages = chapters.reduce((s, c) => s + c.images.length, 0);
   const includePageLinks = totalPages <= MAX_PAGE_LINKS;
 
-  const zip = new JSZip();
-  zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
-  zip.file('META-INF/container.xml', `<?xml version="1.0" encoding="utf-8"?>
-<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
-</container>
-`);
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  const writer = new ZipWriter(outPath);
+  try {
+    await writer.addFile('mimetype', 'application/epub+zip');
+    await writer.addFile('META-INF/container.xml', CONTAINER_XML);
+    await writer.addFile('OEBPS/styles/page.css', PAGE_CSS);
 
-  zip.file('OEBPS/styles/page.css', `@charset "utf-8";
-html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
-.page-body { display: block; }
-.page { width: 100%; height: 100%; }
-.page-img { display: block; width: 100%; height: 100%; object-fit: contain; }
-`);
-
-  // ---- cover ----
-  let cover = await fetchCover(book, { proxy: opts.proxy, userAgent: opts.userAgent, resolveImage: opts.resolveImage });
-  const manifest = [];
-  const spine = [];
-  let coverHref = '';
-  if (cover) {
-    const coverFile = `images/cover.${cover.ext}`;
-    zip.file('OEBPS/' + coverFile, cover.buffer, { binary: true });
-    manifest.push(`<item id="cover-image" href="${coverFile}" media-type="${mediaType(cover.ext)}" properties="cover-image"/>`);
-    zip.file('OEBPS/text/cover.xhtml', pageXhtml({
-      title: comic.title + ' - 封面', imgHref: '../' + coverFile, width: cover.width, height: cover.height, alt: comic.title + ' 封面',
-    }));
-    manifest.push('<item id="cover-page" href="text/cover.xhtml" media-type="application/xhtml+xml"/>');
-    spine.push('<itemref idref="cover-page"/>');
-    coverHref = 'text/cover.xhtml';
-  }
-
-  // ---- pages ----
-  const toc = []; // {label, href, pages:[{label, href}]}
-  let done = 0;
-  for (let ci = 0; ci < chapters.length; ci++) {
-    const ch = chapters[ci];
-    const cno = ci + 1;
-    const pages = [];
-    for (let pi = 0; pi < ch.images.length; pi++) {
-      const img = ch.images[pi];
-      const pno = pi + 1;
-      let buf = await fsp.readFile(img.abs);
-      let ext = String(img.ext || path.extname(img.file).slice(1) || 'jpg').toLowerCase();
-      if (ext === 'jpeg') ext = 'jpg';
-      if (!['jpg', 'png'].includes(ext)) {
-        buf = await toJpeg(buf);
-        ext = 'jpg';
-      }
-      let w = Number(img.width) || 0;
-      let h = Number(img.height) || 0;
-      if (!w || !h) {
-        const info = await probeImage(buf);
-        w = info.width || 1200; h = info.height || 1600;
-      }
-      const base = `c${pad(cno)}-p${pad(pno)}`;
-      const imgHref = `images/${base}.${ext}`;
-      const pageHref = `text/${base}.xhtml`;
-      zip.file('OEBPS/' + imgHref, buf, { binary: true });
-      manifest.push(`<item id="img-${base}" href="${imgHref}" media-type="${mediaType(ext)}"/>`);
-      zip.file('OEBPS/' + pageHref, pageXhtml({
-        title: `${comic.title} ${ch.title} 第${pno}頁`,
-        imgHref: '../' + imgHref, width: w, height: h,
-        alt: `${comic.title} ${ch.title} 第${pno}頁`,
+    // ---- cover ----
+    let cover = await fetchCover(book, { proxy: opts.proxy, userAgent: opts.userAgent, resolveImage: opts.resolveImage });
+    const manifest = [];
+    const spine = [];
+    let coverHref = '';
+    if (cover) {
+      const coverFile = `images/cover.${cover.ext}`;
+      await writer.addFile('OEBPS/' + coverFile, cover.buffer);
+      manifest.push(`<item id="cover-image" href="${coverFile}" media-type="${mediaType(cover.ext)}" properties="cover-image"/>`);
+      await writer.addFile('OEBPS/text/cover.xhtml', pageXhtml({
+        title: comic.title + ' - 封面', imgHref: '../' + coverFile, width: cover.width, height: cover.height, alt: comic.title + ' 封面',
       }));
-      manifest.push(`<item id="${base}" href="${pageHref}" media-type="application/xhtml+xml"/>`);
-      spine.push(`<itemref idref="${base}"/>`);
-      pages.push({ label: `第 ${pno} 頁`, href: pageHref });
-      done++;
-      if (done % 5 === 0 || done === totalPages) onProgress({ phase: 'pages', done, total: totalPages });
+      manifest.push('<item id="cover-page" href="text/cover.xhtml" media-type="application/xhtml+xml"/>');
+      spine.push('<itemref idref="cover-page"/>');
+      coverHref = 'text/cover.xhtml';
     }
-    if (pages.length) toc.push({ label: `${cno}. ${ch.title}`, href: pages[0].href, pages });
-  }
-  if (!toc.length) throw new Error('沒有可匯出的頁面');
+    cover = null;
 
-  // ---- nav.xhtml ----
-  const navItems = toc.map((t) => {
-    const sub = includePageLinks && t.pages.length > 1
-      ? `\n<ol>\n${t.pages.map((p) => `<li><a href="${p.href}">${esc(p.label)}</a></li>`).join('\n')}\n</ol>\n`
-      : '';
-    return `<li><a href="${t.href}">${esc(t.label)}</a>${sub}</li>`;
-  }).join('\n');
-  const firstBody = toc[0].href;
-  const landmarks = [
-    coverHref ? `<li><a epub:type="cover" href="${coverHref}">封面</a></li>` : '',
-    `<li><a epub:type="toc" href="nav.xhtml">目錄</a></li>`,
-    `<li><a epub:type="bodymatter" href="${firstBody}">正文</a></li>`,
-  ].filter(Boolean).join('\n');
-  zip.file('OEBPS/nav.xhtml', `<?xml version="1.0" encoding="utf-8"?>
+    // ---- pages ----
+    const toc = []; // {label, href, pages:[{label, href}]}
+    let done = 0;
+    for (let ci = 0; ci < chapters.length; ci++) {
+      const ch = chapters[ci];
+      const cno = ci + 1;
+      const pages = [];
+      for (let pi = 0; pi < ch.images.length; pi++) {
+        const img = ch.images[pi];
+        const pno = pi + 1;
+        let buf = await fsp.readFile(img.abs);
+        let ext = String(img.ext || path.extname(img.file).slice(1) || 'jpg').toLowerCase();
+        if (ext === 'jpeg') ext = 'jpg';
+        if (!PASS_IMAGE_EXTS.has(ext)) {
+          buf = await toJpeg(buf);
+          ext = 'jpg';
+        }
+        let w = Number(img.width) || 0;
+        let h = Number(img.height) || 0;
+        if (!w || !h) {
+          const info = await probeImage(buf);
+          w = info.width || 1200; h = info.height || 1600;
+        }
+        const base = `c${pad(cno)}-p${pad(pno)}`;
+        const imgHref = `images/${base}.${ext}`;
+        const pageHref = `text/${base}.xhtml`;
+        await writer.addFile('OEBPS/' + imgHref, buf);
+        manifest.push(`<item id="img-${base}" href="${imgHref}" media-type="${mediaType(ext)}"/>`);
+        await writer.addFile('OEBPS/' + pageHref, pageXhtml({
+          title: `${comic.title} ${ch.title} 第${pno}頁`,
+          imgHref: '../' + imgHref, width: w, height: h,
+          alt: `${comic.title} ${ch.title} 第${pno}頁`,
+        }));
+        manifest.push(`<item id="${base}" href="${pageHref}" media-type="application/xhtml+xml"/>`);
+        spine.push(`<itemref idref="${base}"/>`);
+        pages.push({ label: `第 ${pno} 頁`, href: pageHref });
+        done++;
+        if (done % 5 === 0 || done === totalPages) onProgress({ phase: 'pages', done, total: totalPages });
+      }
+      if (pages.length) toc.push({ label: `${cno}. ${ch.title}`, href: pages[0].href, pages });
+    }
+    if (!toc.length) throw new Error('沒有可匯出的頁面');
+
+    // ---- nav.xhtml ----
+    const navItems = toc.map((t) => {
+      const sub = includePageLinks && t.pages.length > 1
+        ? `\n<ol>\n${t.pages.map((p) => `<li><a href="${p.href}">${esc(p.label)}</a></li>`).join('\n')}\n</ol>\n`
+        : '';
+      return `<li><a href="${t.href}">${esc(t.label)}</a>${sub}</li>`;
+    }).join('\n');
+    const firstBody = toc[0].href;
+    const landmarks = [
+      coverHref ? `<li><a epub:type="cover" href="${coverHref}">封面</a></li>` : '',
+      `<li><a epub:type="toc" href="nav.xhtml">目錄</a></li>`,
+      `<li><a epub:type="bodymatter" href="${firstBody}">正文</a></li>`,
+    ].filter(Boolean).join('\n');
+    await writer.addFile('OEBPS/nav.xhtml', `<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="zh-Hant" lang="zh-Hant">
 <head><meta charset="utf-8"/><title>目錄</title></head>
@@ -154,25 +163,25 @@ ${landmarks}
 </body>
 </html>
 `);
-  manifest.unshift('<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>');
-  manifest.unshift('<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>');
+    manifest.unshift('<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>');
+    manifest.unshift('<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>');
 
-  // ---- toc.ncx ----
-  const seedHost = (!comic.sourceId || comic.sourceId === 'mycomic') ? 'mycomic.com' : comic.sourceId;
-  const uid = uuidFrom(`${seedHost}:comic:${comic.id || comic.title}`);
-  let order = 0;
-  const ncxPoints = [];
-  ncxPoints.push(`<navPoint id="nav-cover" playOrder="${++order}"><navLabel><text>封面</text></navLabel><content src="${coverHref || firstBody}"/></navPoint>`);
-  toc.forEach((t, ti) => {
-    const chapOrder = ++order;
-    let inner = '';
-    if (includePageLinks && t.pages.length > 1) {
-      inner = '\n' + t.pages.map((p, pi) => `<navPoint id="nav-c${ti + 1}-p${pi + 1}" playOrder="${++order}"><navLabel><text>${esc(p.label)}</text></navLabel><content src="${p.href}"/></navPoint>`).join('\n') + '\n';
-    }
-    ncxPoints.push(`<navPoint id="nav-c${ti + 1}" playOrder="${chapOrder}"><navLabel><text>${esc(t.label)}</text></navLabel><content src="${t.href}"/>${inner}</navPoint>`);
-  });
-  const author = comic.author || (comic.authors || []).join(', ') || '';
-  zip.file('OEBPS/toc.ncx', `<?xml version="1.0" encoding="utf-8"?>
+    // ---- toc.ncx ----
+    const seedHost = (!comic.sourceId || comic.sourceId === 'mycomic') ? 'mycomic.com' : comic.sourceId;
+    const uid = uuidFrom(`${seedHost}:comic:${comic.id || comic.title}`);
+    let order = 0;
+    const ncxPoints = [];
+    ncxPoints.push(`<navPoint id="nav-cover" playOrder="${++order}"><navLabel><text>封面</text></navLabel><content src="${coverHref || firstBody}"/></navPoint>`);
+    toc.forEach((t, ti) => {
+      const chapOrder = ++order;
+      let inner = '';
+      if (includePageLinks && t.pages.length > 1) {
+        inner = '\n' + t.pages.map((p, pi) => `<navPoint id="nav-c${ti + 1}-p${pi + 1}" playOrder="${++order}"><navLabel><text>${esc(p.label)}</text></navLabel><content src="${p.href}"/></navPoint>`).join('\n') + '\n';
+      }
+      ncxPoints.push(`<navPoint id="nav-c${ti + 1}" playOrder="${chapOrder}"><navLabel><text>${esc(t.label)}</text></navLabel><content src="${t.href}"/>${inner}</navPoint>`);
+    });
+    const author = comic.author || (comic.authors || []).join(', ') || '';
+    await writer.addFile('OEBPS/toc.ncx', `<?xml version="1.0" encoding="utf-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1" xml:lang="zh-Hant">
 <head>
 <meta name="dtb:uid" content="${esc(uid)}"/>
@@ -188,14 +197,14 @@ ${ncxPoints.join('\n')}
 </ncx>
 `);
 
-  // ---- content.opf ----
-  const subjects = (comic.tags || []).slice(0, 12).map((t) => `<dc:subject>${esc(t)}</dc:subject>`).join('\n');
-  const pubDate = /^\d{4}-\d{2}-\d{2}/.test(comic.updatedAt || '') ? comic.updatedAt.slice(0, 10) : new Date().toISOString().slice(0, 10);
-  const creators = (comic.authors && comic.authors.length ? comic.authors : [author]).filter(Boolean);
-  const creatorXml = creators.length
-    ? creators.map((a, i) => `<dc:creator id="creator-${i + 1}">${esc(a)}</dc:creator>\n<meta refines="#creator-${i + 1}" property="role" scheme="marc:relators">aut</meta>`).join('\n')
-    : '';
-  const opf = `<?xml version="1.0" encoding="utf-8"?>
+    // ---- content.opf ----
+    const subjects = (comic.tags || []).slice(0, 12).map((t) => `<dc:subject>${esc(t)}</dc:subject>`).join('\n');
+    const pubDate = /^\d{4}-\d{2}-\d{2}/.test(comic.updatedAt || '') ? comic.updatedAt.slice(0, 10) : new Date().toISOString().slice(0, 10);
+    const creators = (comic.authors && comic.authors.length ? comic.authors : [author]).filter(Boolean);
+    const creatorXml = creators.length
+      ? creators.map((a, i) => `<dc:creator id="creator-${i + 1}">${esc(a)}</dc:creator>\n<meta refines="#creator-${i + 1}" property="role" scheme="marc:relators">aut</meta>`).join('\n')
+      : '';
+    const opf = `<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="zh-Hant" prefix="rendition: http://www.idpf.org/vocab/rendition/#">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="bookid">${esc(uid)}</dc:identifier>
@@ -211,7 +220,7 @@ ${comic.url ? `<dc:source>${esc(comic.url)}</dc:source>` : ''}
 <meta property="rendition:layout">pre-paginated</meta>
 <meta property="rendition:orientation">auto</meta>
 <meta property="rendition:spread">none</meta>
-${cover ? '<meta name="cover" content="cover-image"/>' : ''}
+${coverHref ? '<meta name="cover" content="cover-image"/>' : ''}
 </metadata>
 <manifest>
 ${manifest.join('\n')}
@@ -221,27 +230,16 @@ ${spine.join('\n')}
 </spine>
 </package>
 `;
-  zip.file('OEBPS/content.opf', opf);
+    await writer.addFile('OEBPS/content.opf', opf);
 
-  // ---- write ----
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  const totalBytes = Object.values(zip.files).reduce((s, f) => s + (f._data ? (f._data.uncompressedSize || f._data.length || 0) : 0), 0);
-  if (totalBytes > 900 * 1024 * 1024) {
-    await new Promise((resolve, reject) => {
-      const stream = zip.generateNodeStream({ type: 'nodebuffer', streamFiles: true, compression: 'DEFLATE', compressionOptions: { level: 6 } });
-      const out = fs.createWriteStream(outPath);
-      stream.pipe(out);
-      out.on('finish', resolve);
-      out.on('error', reject);
-      stream.on('error', reject);
-    });
-  } else {
     onProgress({ phase: 'zip', done: 0, total: 1 });
-    const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });
-    await fsp.writeFile(outPath, buf);
+    await writer.finalize();
+    onProgress({ phase: 'done', done: 1, total: 1 });
+    return { path: outPath, size: fs.statSync(outPath).size, pageCount: totalPages, chapterCount: chapters.length, hasCover: !!coverHref };
+  } catch (e) {
+    await writer.abort().catch(() => {});
+    throw e;
   }
-  onProgress({ phase: 'done', done: 1, total: 1 });
-  return { path: outPath, size: fs.statSync(outPath).size, pageCount: totalPages, chapterCount: chapters.length, hasCover: !!cover };
 }
 
 module.exports = { buildEpub };
